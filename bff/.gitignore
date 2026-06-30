@@ -1,0 +1,2 @@
+# 探查脚本生成物（可由 scripts/probe_patient_roster.py 重新生成，不入库）
+scripts/out/

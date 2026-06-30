@@ -1,0 +1,18 @@
+[
+  {"rule_id": "R101", "group": "M1", "group_name": "重复收费", "name": "重复收取诊查费", "priority": "P0", "cost_tokens": 1200,
+   "demo_hits": ["J66252", "K03341"], "demo_inconclusive": []},
+  {"rule_id": "R210", "group": "M2", "group_name": "过度检查", "name": "无指征CT检查", "priority": "P1", "cost_tokens": 800,
+   "demo_hits": ["K03341"], "demo_inconclusive": ["J66252"]},
+  {"rule_id": "R305", "group": "M3", "group_name": "串换项目", "name": "检验项目串换收费", "priority": "P1", "cost_tokens": 950,
+   "demo_hits": ["J18906"], "demo_inconclusive": []},
+  {"rule_id": "R412", "group": "M4", "group_name": "超标准收费", "name": "床位费超标准收取", "priority": "P2", "cost_tokens": 700,
+   "demo_hits": [], "demo_inconclusive": []},
+  {"rule_id": "R508", "group": "M5", "group_name": "虚构医药服务", "name": "虚记治疗项目", "priority": "P0", "cost_tokens": 1500,
+   "demo_hits": ["J18906"], "demo_inconclusive": []},
+  {"rule_id": "R601", "group": "M6", "group_name": "过度诊疗", "name": "过度输液治疗", "priority": "P1", "cost_tokens": 900,
+   "demo_hits": [], "demo_inconclusive": ["K03341"]},
+  {"rule_id": "R705", "group": "M7", "group_name": "项目身份串换收费", "name": "高套服务项目身份", "priority": "P2", "cost_tokens": 1100,
+   "demo_hits": ["J66252"], "demo_inconclusive": []},
+  {"rule_id": "RD12", "group": "M8", "group_name": "药品适应症/限定审计", "name": "限适应症用药超范围", "priority": "P0", "cost_tokens": 1300,
+   "demo_hits": ["J66252", "J18906"], "demo_inconclusive": []}
+]

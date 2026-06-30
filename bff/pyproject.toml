@@ -1,0 +1,46 @@
+[project]
+name = "2c-platform-bff"
+version = "0.1.0"
+description = "2c 智能审核平台 BFF / 编排层（引擎无关疑点中台 + 体验码点菜壳）"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "sqlalchemy>=2.0.36",
+    "httpx>=0.27",
+    "sse-starlette>=2.1",
+    "bcrypt>=4.0",
+    "pyyaml>=6.0",
+    "pandas>=2.2",
+    "openpyxl>=3.1",
+    "python-multipart>=0.0.9",
+    "xlrd>=2.0",
+]
+
+[project.optional-dependencies]
+# 142 zadig MSSQL 后端（BFF_DB_BACKEND=mssql）。需系统装 unixODBC + ODBC Driver 18。
+# 安装：uv sync --extra mssql
+mssql = [
+    "pyodbc>=5.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "anyio>=4.6",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+
+[tool.uv]
+package = false
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

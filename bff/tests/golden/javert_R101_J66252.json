@@ -1,0 +1,35 @@
+{
+  "engine": "javert",
+  "finding_id": "f_9abd2d252a15146d",
+  "patient_id": "J66252",
+  "verdict": "confirmed_issue",
+  "confidence": 0.91,
+  "rule": {
+    "id": "R101",
+    "name": "重复收取诊查费",
+    "category": "M1 重复收费"
+  },
+  "summary": "重复收取诊查费：发现违规",
+  "reasoning": "重复收取诊查费：在病案 J66252 中检出明确违规证据。",
+  "evidence": [
+    {
+      "source": "fee",
+      "locator": "费用明细#12",
+      "text": "重复收取诊查费 相关收费项异常",
+      "anchor": {
+        "tab": "fees",
+        "row": 12
+      }
+    },
+    {
+      "source": "note",
+      "locator": "病程记录",
+      "text": "文书记载与收费不符",
+      "anchor": null
+    }
+  ],
+  "gate_tag": null,
+  "cost_tokens": 1200,
+  "raw_ref": "aud_J66252_R101",
+  "trace": null
+}

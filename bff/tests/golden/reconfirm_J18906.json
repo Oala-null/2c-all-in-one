@@ -1,0 +1,34 @@
+[
+  {
+    "engine": "drg_reconfirm",
+    "finding_id": "f_de468848b7e4227f",
+    "patient_id": "J18906",
+    "verdict": "needs_review",
+    "confidence": 0.7,
+    "rule": {
+      "id": "review.reject",
+      "name": "AI 编码复核：REJECT",
+      "category": "编码复核报告"
+    },
+    "summary": "手术 38.81 其他血管手术：AI 复核与文书冲突，建议核查",
+    "reasoning": "手术记录载行脑动静脉畸形切除（含病变脑血管切除），术式更贴合 38.61 脑血管切除术；首页填 38.81 其他血管手术与文书所述术式不符，建议核查。",
+    "evidence": [
+      {
+        "source": "文书",
+        "locator": "",
+        "text": "手术记录：开颅脑动静脉畸形切除术，切除畸形血管团",
+        "anchor": null
+      },
+      {
+        "source": "手术门控",
+        "locator": "",
+        "text": "术式描述指向脑血管切除（38.61），非笼统的其他血管手术（38.81）",
+        "anchor": null
+      }
+    ],
+    "gate_tag": null,
+    "cost_tokens": 0,
+    "raw_ref": "reconfirm-mock",
+    "trace": null
+  }
+]

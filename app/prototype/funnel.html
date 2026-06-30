@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+<title>病案速查 · 雏型 v2（Revolut 风 · 真实数据）</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --dark:#191c1f; --white:#fff; --surface:#f4f4f4; --line:#e6e7e8;
+    --txt:#191c1f; --txt2:#505a63; --muted:#8d969e;
+    --danger:#e23b4a; --pink:#e61e49; --warn:#ec7e00; --teal:#00a87e; --blue:#494fdf;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;}
+  body{font-family:Inter,-apple-system,"PingFang SC",system-ui,sans-serif; background:var(--surface); color:var(--txt);
+       letter-spacing:0.16px; -webkit-font-smoothing:antialiased;}
+  .wrap{max-width:430px; margin:0 auto; min-height:100vh; background:var(--white);}
+  .pad{padding:0 20px;}
+  .num{font-variant-numeric:tabular-nums; letter-spacing:-0.5px;}
+  .disp{letter-spacing:-1.2px; font-weight:600; line-height:1.05;}
+  /* buttons */
+  .pill{border:none; border-radius:9999px; font-family:inherit; font-weight:600; cursor:pointer; transition:opacity .15s, transform .15s; letter-spacing:0;}
+  .pill:active{transform:scale(.98);}
+  .pill-dark{background:var(--dark); color:#fff; padding:15px 28px; font-size:16px;}
+  .pill-dark:hover{opacity:.85;}
+  .pill-light{background:var(--surface); color:var(--dark); padding:13px 22px; font-size:15px;}
+  .pill-out{background:transparent; color:var(--dark); border:2px solid var(--dark); padding:11px 20px; font-size:15px;}
+  .card{border-radius:20px; border:1px solid var(--line); background:#fff;}
+  .chip{display:inline-flex; align-items:center; gap:5px; border-radius:9999px; padding:4px 11px; font-size:12px; font-weight:600; letter-spacing:0;}
+  /* locked blur */
+  .locked .blur{filter:blur(7px); user-select:none; opacity:.7;}
+  .reveal{animation:rv .55s cubic-bezier(.2,.8,.2,1) both;}
+  @keyframes rv{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+  .pop{animation:pop .5s cubic-bezier(.2,1.2,.4,1) both;}
+  @keyframes pop{0%{transform:scale(.7);opacity:0}100%{transform:scale(1);opacity:1}}
+  .fade{animation:fade .4s ease both;} @keyframes fade{from{opacity:0}to{opacity:1}}
+  .spin{width:36px;height:36px;border:3px solid var(--dark);border-top-color:transparent;border-radius:50%;animation:sp .7s linear infinite;}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  .hide{display:none!important;}
+  .barfill{height:100%;border-radius:9999px;transition:width .4s ease;}
+  .ring{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;}
+  ::-webkit-scrollbar{width:0}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- 顶栏 -->
+  <header class="pad" style="height:60px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);position:sticky;top:0;background:rgba(255,255,255,.92);backdrop-filter:blur(10px);z-index:30">
+    <div style="display:flex;align-items:center;gap:9px">
+      <div style="width:30px;height:30px;border-radius:9px;background:var(--dark);color:#fff;display:grid;place-items:center;font-weight:700;font-size:15px">查</div>
+      <b style="font-size:16px">病案速查</b>
+    </div>
+    <button onclick="showOrg()" style="background:none;border:none;color:var(--txt2);font-size:13px;font-weight:600;cursor:pointer">机构激活码</button>
+  </header>
+
+  <main class="pad" style="padding-bottom:120px">
+
+  <!-- ===== A. 选择病案 ===== -->
+  <section id="entry">
+    <div style="padding:34px 0 20px">
+      <h1 class="disp" style="font-size:38px;margin:0">这单病案，<br>有没有<span style="color:var(--danger)">被多收钱</span>？</h1>
+      <p style="color:var(--txt2);font-size:15px;margin:14px 0 0;letter-spacing:0">免费快查 · 30 秒 · 多收 / 错编 / 盈亏一眼看见</p>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:12px" id="caseList"></div>
+    <p style="text-align:center;color:var(--muted);font-size:12px;margin-top:22px;letter-spacing:0">🎁 新用户免费解锁额度 <b id="quotaEntry" style="color:var(--teal)">10</b> 条 · 🔒 数据不出院 · 本地推理</p>
+  </section>
+
+  <!-- ===== B. 扫描 ===== -->
+  <section id="scanning" class="hide" style="text-align:center;padding-top:90px">
+    <div class="ring" style="background:var(--surface);margin:0 auto 18px"><div class="spin"></div></div>
+    <h2 class="disp" style="font-size:24px;margin:0">AI 正在快速扫描…</h2>
+    <p id="scanMsg" class="fade" style="color:var(--txt2);font-size:14px;margin-top:10px;letter-spacing:0">读取病案首页…</p>
+    <div style="width:200px;height:6px;background:var(--surface);border-radius:9999px;margin:22px auto 0;overflow:hidden">
+      <div id="scanBar" class="barfill" style="background:var(--dark);width:6%"></div>
+    </div>
+  </section>
+
+  <!-- ===== C. 结果（诱饵） ===== -->
+  <section id="result" class="hide">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 0 6px">
+      <div><b id="rName" style="font-size:15px"></b><span id="rMeta" style="color:var(--muted);font-size:13px"></span></div>
+      <button onclick="show('entry')" style="background:none;border:none;color:var(--muted);font-size:13px;cursor:pointer">换一份 ↺</button>
+    </div>
+
+    <!-- Hero 大数字 -->
+    <div class="card" style="padding:22px;border:none;background:var(--dark);color:#fff;border-radius:24px">
+      <div style="display:flex;align-items:center;gap:8px;color:#fff;opacity:.7;font-size:13px;letter-spacing:0"><span id="rRiskTag"></span></div>
+      <div class="num disp" id="rOver" style="font-size:52px;margin:6px 0 2px;color:#fff"></div>
+      <div style="opacity:.65;font-size:13px;letter-spacing:0">疑似多收 · 可追回</div>
+      <div style="display:flex;gap:10px;margin-top:18px">
+        <div style="flex:1;background:rgba(255,255,255,.08);border-radius:14px;padding:12px 14px">
+          <div class="num" id="rSurplus" style="font-size:20px;font-weight:600;color:#36e0a5"></div>
+          <div style="opacity:.6;font-size:11px;letter-spacing:0" id="rSurplusTag">分组结余</div>
+        </div>
+        <div style="flex:1;background:rgba(255,255,255,.08);border-radius:14px;padding:12px 14px">
+          <div class="num" id="rCount" style="font-size:20px;font-weight:600"></div>
+          <div style="opacity:.6;font-size:11px;letter-spacing:0">处疑点待查</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 额度条 -->
+    <div style="display:flex;align-items:center;justify-content:space-between;background:var(--surface);border-radius:14px;padding:11px 16px;margin-top:14px;font-size:13px;font-weight:600;letter-spacing:0">
+      <span style="color:var(--txt2)">🎁 免费解锁额度</span><span style="color:var(--teal)">剩余 <b id="quota" class="num">10</b> 条</span>
+    </div>
+
+    <!-- 疑点列表 -->
+    <div id="findings" style="display:flex;flex-direction:column;gap:12px;margin-top:14px"></div>
+
+    <!-- 高阶：AI 编码复核 -->
+    <div class="card" id="codingCard" style="margin-top:14px;padding:18px;border:2px solid #d8d9ee;background:#f5f5fd">
+      <div style="display:flex;gap:12px">
+        <div style="font-size:22px">💎</div>
+        <div style="flex:1">
+          <b style="font-size:15px;color:#2d31a6">AI 编码复核（深度）</b>
+          <p id="codingTease" style="color:#5b5fb0;font-size:13px;margin:5px 0 0;letter-spacing:0"></p>
+          <div id="codingReveal" class="hide" style="margin-top:12px"></div>
+          <button id="codingBtn" onclick="openCoding()" class="pill pill-dark" style="margin-top:13px;background:var(--blue);padding:12px 20px;font-size:14px">深度复核 ¥19.9 · 约2分钟</button>
+        </div>
+      </div>
+    </div>
+
+    <button onclick="toast('📑 报告生成中 · ¥9.9（演示）')" class="pill" style="width:100%;margin-top:12px;background:#fff;border:1px solid var(--line);color:var(--txt2);padding:14px;font-size:15px">📑 导出可抗辩报告（PDF）· ¥9.9</button>
+  </section>
+
+  <!-- ===== 机构 ===== -->
+  <section id="org" class="hide" style="padding-top:8px">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 0">
+      <h2 class="disp" style="font-size:22px;margin:0">机构套餐激活</h2>
+      <button onclick="show(lastResult?'result':'entry')" style="background:none;border:none;color:var(--muted);font-size:13px;cursor:pointer">← 返回</button>
+    </div>
+    <div class="card" style="padding:18px">
+      <label style="font-size:13px;color:var(--txt2);font-weight:600;letter-spacing:0">收费激活码</label>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <input id="orgCode" value="SZSY-2026-合规包-500" style="flex:1;height:46px;border:1px solid var(--line);border-radius:12px;padding:0 14px;font-family:inherit;font-size:14px">
+        <button onclick="activateOrg()" class="pill pill-dark" style="padding:0 22px">激活</button>
+      </div>
+      <div id="orgResult" class="hide fade" style="margin-top:18px">
+        <b style="font-size:15px">上海十院 · 合规审核包</b>
+        <div style="display:flex;justify-content:space-between;font-size:13px;color:var(--txt2);margin:14px 0 6px;letter-spacing:0"><span>已用病人数</span><span><b id="orgUsed" class="num">320</b> / 500 例</span></div>
+        <div style="height:8px;background:var(--surface);border-radius:9999px;overflow:hidden"><div id="orgBar" class="barfill" style="background:var(--teal);width:64%"></div></div>
+        <p id="orgHint" style="font-size:12px;color:var(--muted);margin-top:10px;letter-spacing:0">套餐内病人不限解锁次数；到 500 例自动锁死。</p>
+        <div style="display:flex;gap:8px;margin-top:14px">
+          <button onclick="orgConsume()" class="pill pill-light" style="flex:1">模拟再查 30 例</button>
+          <button onclick="orgFill()" class="pill" style="background:#fdeaec;color:var(--danger);padding:13px 16px">跳到上限</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  </main>
+</div>
+
+<!-- 付费墙 -->
+<div id="paywall" class="hide" style="position:fixed;inset:0;z-index:50;background:rgba(25,28,31,.45);backdrop-filter:blur(6px);display:flex;align-items:flex-end;justify-content:center">
+  <div class="pop" style="background:#fff;width:100%;max-width:430px;border-radius:24px 24px 0 0;padding:26px 22px 30px">
+    <div style="text-align:center">
+      <div style="font-size:30px">🔓</div>
+      <h3 class="disp" id="pwTitle" style="font-size:21px;margin:8px 0 4px">免费额度已用完</h3>
+      <p id="pwDesc" style="color:var(--txt2);font-size:14px;margin:0;letter-spacing:0">再解锁这处疑点，看是哪一项 + 证据 + 政策依据</p>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px;margin-top:20px">
+      <button onclick="payOne()" class="pill pill-dark" style="width:100%;padding:16px">本次解锁 · ¥2.9</button>
+      <button onclick="buyPack()" class="pill" style="width:100%;padding:16px;background:var(--teal);color:#fff">买 50 条解锁包 ¥69 <span style="opacity:.8;font-weight:400;font-size:13px">· ¥1.38/条 省52%</span></button>
+    </div>
+    <button onclick="closePay()" style="width:100%;text-align:center;background:none;border:none;color:var(--muted);font-size:13px;margin-top:14px;cursor:pointer">以后再说</button>
+  </div>
+</div>
+
+<div id="toast" class="hide" style="position:fixed;bottom:26px;left:50%;transform:translateX(-50%);z-index:60;background:var(--dark);color:#fff;font-size:14px;padding:12px 20px;border-radius:9999px;letter-spacing:0"></div>
+
+<script>
+// ======== 真实数据（逐字扒自 zadig_agent + Javert）========
+const SEV = {
+  danger:{c:'var(--danger)',bg:'#fdeaec',label:'确认违规'},
+  warn:{c:'var(--warn)',bg:'#fdf0e0',label:'过度/待核'},
+  pink:{c:'var(--pink)',bg:'#fde8ee',label:'编码风险'},
+};
+const CASES = [
+  { id:'J13365', dx:'肺恶性肿瘤 · 骨转移', meta:' · 总费用 ¥168,610', risk:86,
+    surplus:2100, surplusTag:'DIP 分组结余',
+    coding:{verdict:'ACCEPT', tease:'主诊断 / 手术编码会不会被医保打回？',
+      html:`<div class="reveal" style="background:#eafaf3;border:1px solid #b8ecd6;border-radius:14px;padding:13px">
+        <div style="display:flex;align-items:center;gap:6px"><span class="chip" style="background:#d3f4e6;color:var(--teal)">✓ 编码可靠</span></div>
+        <div style="font-size:13px;color:var(--txt);margin-top:10px;line-height:1.6;letter-spacing:0">
+          <b>主诊断</b> C34.90 肺恶性肿瘤，未特指 ✓<br>
+          <b>主手术</b> 81.52 肱骨近端关节置换术 ✓<br>
+          <span style="color:var(--txt2)">AI 独立复核：文书明确"肱骨近段肿瘤切除人工假体半关节置换术"，与"其它人工关节"高占比费用一致，编码与病历相符，不会被打回。</span>
+        </div></div>`},
+    findings:[
+      {sev:'danger',cat:'虚构医药服务',amount:1600,title:'全身麻醉(气管插管)',
+       item:'全身麻醉(气管插管) 2 项 · 单价 ¥800 · 合计 ¥1,600',
+       why:'收取了全身麻醉费用，但全文检索无麻醉记录（诱导/维持/插管时间/苏醒均缺失），"气管插管"仅见于术后核查单勾选。',
+       basis:'未开展相关诊疗项目，但收取对应诊疗费用。（医保自查清单0325版 · 虚构医药服务项目 · R203）',
+       tip:'缺失麻醉执行记录，建议补记录或核减 ¥1,600，否则面临拒付/追款。', conf:0.95},
+      {sev:'warn',cat:'过度检查',amount:912,title:'BNP / PRO-BNP',
+       item:'BNP ×2（单价¥230）+ PRO-BNP ×2（单价¥226）· 合计 ¥912',
+       why:'主诊断为各类恶性肿瘤及肿瘤性病理性骨折，无心衰相关指征，多次 BNP 检测属无指征过度检查。',
+       basis:'将 BNP 作为常规检查、对无相关指征患者开展检验并收费。（0325清单 · 过度检查 · R146）',
+       tip:'建议补充心功能指征记录或核减。', conf:0.95},
+      {sev:'warn',cat:'过度检查',amount:400,title:'血清肌红蛋白测定',
+       item:'血清肌红蛋白测定 ×4 · 每次 ¥100 · 合计 ¥400',
+       why:'诊断为肺/胸椎/肱骨恶性肿瘤及病理性骨折，无急性心梗、横纹肌溶解、严重创伤等肌红蛋白指征。',
+       basis:'将肌红蛋白测定作为入院常规检查，对无相关指征患者开展检验。（0325清单 · 过度检查 · R141）',
+       tip:'无指征过度检查，建议核减 ¥400。', conf:0.95},
+    ]},
+  { id:'J66252', dx:'甲状腺恶性肿瘤', meta:' · 住院7天 · 总费用 ¥95,620', risk:64,
+    surplus:1500, surplusTag:'DIP-C73 结余（测算）',
+    coding:{verdict:'ACCEPT', tease:'甲状腺癌根治术编码对不对？',
+      html:`<div class="reveal" style="background:#eafaf3;border:1px solid #b8ecd6;border-radius:14px;padding:13px">
+        <span class="chip" style="background:#d3f4e6;color:var(--teal)">✓ 编码可靠</span>
+        <div style="font-size:13px;color:var(--txt);margin-top:10px;line-height:1.6;letter-spacing:0">
+          <b>主诊断</b> C73.x00 甲状腺恶性肿瘤 ✓<br>
+          <b>主手术</b> 06.2x02 单侧甲状腺切除伴峡部切除术 ✓<br>
+          <span style="color:var(--txt2)">文书术前/术中/出院诊断均明确"甲状腺恶性肿瘤"，ICD 检索 [exact] 匹配；与"甲状腺癌扩大根治术"费用一致。</span>
+        </div></div>`},
+    findings:[
+      {sev:'danger',cat:'超标准收费',amount:570,title:'（病理）小标本',
+       item:'（病理）小标本 收费 2 次 · ¥380 + ¥190 · 合计 ¥570',
+       why:'"手术标本检查与诊断"计价单位为"例"，同次手术送检多个组织块应按 1 例计收；患者仅 1 次"左甲癌根治"送检却收 2 次。',
+       basis:'开展手术标本检查与诊断，未按计价单位收费。（0325清单 · 超标准收费 · R165）',
+       tip:'按"例"重计，建议核减 ¥190。', conf:0.95},
+      {sev:'warn',cat:'过度诊疗',amount:80,title:'控制性降压',
+       item:'控制性降压 ¥80',
+       why:'仅行甲状腺癌根治术，肿瘤微小(0.4cm)、出血量 2ml，无巨大甲状腺肿或血供丰富描述，无控制性降压指征。',
+       basis:'对不符合控制性降压适用范围的患者收取该费用。（0325清单 · 过度诊疗 · R220）',
+       tip:'无指征，建议核减 ¥80。', conf:0.95},
+    ]},
+  { id:'K24492', dx:'甲亢（外部误标为良性肿瘤）', meta:' · 住院5天 · 总费用 ¥42,800', risk:78, codingHero:true,
+    surplus:900, surplusTag:'分组纠正后预测',
+    coding:{verdict:'REJECT', tease:'你的主诊断被外部编成"良性肿瘤"，可能高套被拒付——AI 已复核。',
+      html:`<div class="reveal" style="background:#fde8ee;border:1px solid #f6c2d2;border-radius:14px;padding:13px">
+        <span class="chip" style="background:#f9d3df;color:var(--pink)">⚠ 编码应改</span>
+        <div style="font-size:13px;color:var(--txt);margin-top:10px;line-height:1.6;letter-spacing:0">
+          <b>主诊断</b> <s style="color:var(--muted)">D34.x00 甲状腺良性肿瘤</s> → <b style="color:var(--pink)">E05.900x001 甲状腺功能亢进症</b><br>
+          <span style="color:var(--txt2)">外部推荐"甲状腺良性肿瘤"未被文书支持——入院/术前/术中/出院诊断均记载"甲状腺功能亢进症"+"甲状腺结节"，病理未出无法证实良性。建议替换（置信度 0.95）。</span><br><br>
+          <b>手术</b> <s style="color:var(--muted)">34.3x02 纵隔病损切除术</s> → <b style="color:var(--pink)">建议剔除</b><br>
+          <span style="color:var(--txt2)">病历仅记录甲状腺手术，无任何纵隔描述，属文书完全无信号（档4）。</span>
+        </div></div>`},
+    findings:[
+      {sev:'pink',cat:'编码差异 · 高套风险',amount:null,title:'主诊断疑似高套',
+       item:'外部编码 D34.x00 甲状腺良性肿瘤  →  AI 复核应为 E05.900x001 甲状腺功能亢进症',
+       why:'病历全程为甲亢 + 结节，无良性肿瘤依据；错编可能导致 DRG/DIP 分组异常与基金拒付。',
+       basis:'病案首页主要诊断选择与病历不符（编码差异 · 需复核）',
+       tip:'建议改主诊断为甲亢、剔除纵隔手术，避免高套被查。', conf:0.95},
+    ]},
+];
+
+// ======== 状态 ========
+let quota=10, orgMode=false, pendingId=null, cur=null, lastResult=false;
+
+// 入口列表
+function renderCases(){
+  document.getElementById('caseList').innerHTML = CASES.map(c=>{
+    const over=sumOver(c); const tag = c.codingHero?'编码疑似高套':(over?('疑似多收 ¥'+over.toLocaleString()):'疑点待查');
+    const tagC = c.codingHero?'var(--pink)':'var(--danger)';
+    return `<button onclick="startScan('${c.id}')" class="card" style="text-align:left;padding:16px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px;background:#fff">
+      <div><b style="font-size:15px">${c.id}</b> <span style="color:var(--muted);font-size:13px;letter-spacing:0">${c.dx}</span>
+        <div style="color:var(--muted);font-size:12px;margin-top:3px;letter-spacing:0">${c.meta.replace(/^ · /,'')}</div></div>
+      <span class="chip" style="background:${c.codingHero?'#fde8ee':'#fdeaec'};color:${tagC};white-space:nowrap">${tag} ›</span>
+    </button>`;
+  }).join('');
+}
+function sumOver(c){return c.findings.reduce((s,f)=>s+(f.amount||0),0);}
+
+// 扫描
+function startScan(id){
+  cur=CASES.find(c=>c.id===id); show('scanning');
+  const msgs=['读取病案首页…','匹配费用明细…','快速规则扫描…','测算 DIP 分组盈亏…','生成结果…'];
+  let i=0; const bar=document.getElementById('scanBar'), m=document.getElementById('scanMsg');
+  const t=setInterval(()=>{ i++; if(i>=msgs.length){clearInterval(t); renderResult(); show('result'); return;}
+    m.textContent=msgs[i]; m.classList.remove('fade'); void m.offsetWidth; m.classList.add('fade');
+    bar.style.width=(15+i*20)+'%'; }, 460);
+}
+
+function renderResult(){
+  const c=cur, over=sumOver(c);
+  document.getElementById('rName').textContent=c.id;
+  document.getElementById('rMeta').textContent=' · '+c.dx;
+  document.getElementById('rOver').textContent = over? ('¥'+over.toLocaleString()) : '编码风险';
+  document.getElementById('rRiskTag').innerHTML = `⚠️ 风险评分 <b style="color:#ff6b76;margin-left:4px">${c.risk}</b><span style="opacity:.5">/100</span> · 发现 ${c.findings.length} 处疑点`;
+  document.getElementById('rSurplus').textContent='¥'+c.surplus.toLocaleString();
+  document.getElementById('rSurplusTag').textContent=c.surplusTag;
+  document.getElementById('rCount').textContent=c.findings.length;
+  document.getElementById('quota').textContent=orgMode?'∞':quota;
+
+  document.getElementById('findings').innerHTML = c.findings.map(f=>{
+    const s=SEV[f.sev];
+    const amt = f.amount? `疑似 ¥${f.amount.toLocaleString()}` : '可能被拒付';
+    return `<div id="card-${f.id=f.id||('f'+Math.random().toString(36).slice(2,7))}" class="card locked" style="padding:16px">
+      <div style="display:flex;align-items:center;justify-content:space-between">
+        <div style="display:flex;align-items:center;gap:8px">
+          <span class="chip" style="background:${s.bg};color:${s.c}">${f.cat}</span>
+          <b class="num" style="color:${s.c};font-size:15px">${amt}</b>
+        </div>
+        <span id="lk-${f.id}" style="color:var(--muted)">🔒</span>
+      </div>
+      <div class="blur" style="margin-top:9px;font-size:12.5px;color:var(--txt2);line-height:1.6;letter-spacing:0">命中：${f.title}　·　依据：${f.basis.split('（')[0]}…</div>
+      <div id="dt-${f.id}" class="hide" style="margin-top:9px;display:flex;flex-direction:column;gap:8px;font-size:12.5px;letter-spacing:0"></div>
+      <button id="bt-${f.id}" onclick="unlock('${f.id}')" class="pill pill-dark" style="width:100%;margin-top:13px;padding:13px;font-size:14px">🔓 解锁查看是哪一项 + 证据 ${orgMode?'':'<span style="opacity:.55;font-weight:400">（1 条额度）</span>'}</button>
+    </div>`;
+  }).join('');
+
+  // coding 卡
+  document.getElementById('codingTease').textContent=c.coding.tease;
+  const cb=document.getElementById('codingBtn'); const cr=document.getElementById('codingReveal');
+  cr.classList.add('hide'); cr.innerHTML=''; cb.classList.remove('hide');
+}
+
+function findOf(id){return cur.findings.find(f=>f.id===id);}
+function unlock(id){
+  const card=document.getElementById('card-'+id); if(card.dataset.open) return;
+  if(!orgMode && quota<=0){ pendingId=id; openPay(); return; }
+  doUnlock(id);
+  if(!orgMode){ quota--; document.getElementById('quota').textContent=quota; document.getElementById('quotaEntry').textContent=quota; }
+}
+function doUnlock(id){
+  const f=findOf(id), s=SEV[f.sev], card=document.getElementById('card-'+id);
+  card.dataset.open=1; card.classList.remove('locked'); card.classList.add('reveal'); card.style.borderColor=s.c+'66';
+  document.getElementById('lk-'+id).textContent='✓';
+  document.getElementById('bt-'+id).remove();
+  const d=document.getElementById('dt-'+id); d.classList.remove('hide');
+  d.innerHTML=`
+    <div style="background:var(--surface);border-radius:12px;padding:11px"><b>命中费用：</b>${f.item}</div>
+    <div style="background:var(--surface);border-radius:12px;padding:11px"><b>为什么：</b>${f.why}</div>
+    <div style="background:var(--surface);border-radius:12px;padding:11px"><b>政策依据：</b>${f.basis}</div>
+    <div style="background:#eafaf3;color:#067a4f;border-radius:12px;padding:11px"><b>建议：</b>${f.tip}　<span style="color:var(--muted)">置信度 ${f.conf}</span></div>`;
+  toast(f.amount?('✓ 已解锁 · 揪出 ¥'+f.amount.toLocaleString()):'✓ 已解锁 · 编码风险已厘清');
+}
+
+// 编码复核（高阶付费）
+let codingPaid=false;
+function openCoding(){ if(codingPaid){revealCoding();return;}
+  document.getElementById('pwTitle').textContent='AI 编码复核（深度）';
+  document.getElementById('pwDesc').textContent='AI 独立给出主诊断/手术编码，附文书原文举证 · 约2分钟';
+  document.getElementById('paywall').dataset.mode='coding';
+  document.querySelector('#paywall .pill-dark').textContent='立即复核 · ¥19.9';
+  document.querySelector('#paywall .pill-dark').onclick=payCoding;
+  document.querySelector('#paywall button.pill[onclick],#paywall .pill[style*="teal"]');
+  openPay(true);
+}
+function payCoding(){ codingPaid=true; closePay(); revealCoding(); toast('💎 编码复核完成 ¥19.9'); }
+function revealCoding(){ document.getElementById('codingBtn').classList.add('hide');
+  const cr=document.getElementById('codingReveal'); cr.classList.remove('hide'); cr.innerHTML=cur.coding.html; }
+
+// 付费墙
+function openPay(coding){ const pw=document.getElementById('paywall'); pw.classList.remove('hide');
+  if(!coding){ document.getElementById('pwTitle').textContent='免费额度已用完';
+    document.getElementById('pwDesc').textContent='再解锁这处疑点，看是哪一项 + 证据 + 政策依据';
+    const b=pw.querySelector('.pill-dark'); b.textContent='本次解锁 · ¥2.9'; b.onclick=payOne; pw.dataset.mode='unlock'; } }
+function closePay(){ document.getElementById('paywall').classList.add('hide'); }
+function payOne(){ closePay(); if(pendingId){doUnlock(pendingId); pendingId=null;} toast('💳 支付成功 ¥2.9'); }
+function buyPack(){ if(document.getElementById('paywall').dataset.mode==='coding'){payCoding();return;}
+  closePay(); quota+=50; if(pendingId){doUnlock(pendingId);quota--;pendingId=null;}
+  document.getElementById('quota').textContent=quota; document.getElementById('quotaEntry').textContent=quota; toast('🎉 已购 50 条解锁包'); }
+
+// 机构
+let orgUsed=320;
+function showOrg(){ show('org'); }
+function activateOrg(){ document.getElementById('orgResult').classList.remove('hide'); orgMode=true; }
+function orgConsume(){ orgUsed=Math.min(500,orgUsed+30); paintOrg(); }
+function orgFill(){ orgUsed=500; paintOrg(); }
+function paintOrg(){ document.getElementById('orgUsed').textContent=orgUsed;
+  document.getElementById('orgBar').style.width=(orgUsed/500*100)+'%';
+  if(orgUsed>=500){ document.getElementById('orgBar').style.background='var(--danger)';
+    document.getElementById('orgHint').innerHTML='<span style="color:var(--danger);font-weight:600">🔒 套餐已用尽（500/500），已自动锁死，请联系续费。</span>'; }}
+
+// 工具
+function show(id){ ['entry','scanning','result','org'].forEach(s=>document.getElementById(s).classList.add('hide'));
+  document.getElementById(id).classList.remove('hide'); if(id==='result')lastResult=true; window.scrollTo(0,0); }
+let tT; function toast(m){ const t=document.getElementById('toast'); t.textContent=m; t.classList.remove('hide','pop'); void t.offsetWidth; t.classList.add('pop'); clearTimeout(tT); tT=setTimeout(()=>t.classList.add('hide'),1900); }
+
+renderCases();
+</script>
+</body>
+</html>

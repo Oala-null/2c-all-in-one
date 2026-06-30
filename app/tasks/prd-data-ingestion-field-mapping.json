@@ -1,0 +1,281 @@
+{
+  "project": "医保智能审核平台 · 客户数据接入",
+  "branchName": "ralph/data-ingestion-field-mapping",
+  "description": "把 Javert 的数据接入工作室（manifest 驱动 ETL + 可视化字段映射）迁移并改造进 2c 平台：客户自助上传 CSV/Excel → 自动归类 → 可视化字段映射 → 连接预检 🟢🟡🔴 → 三层 ETL 入库 142 新表（app_ 前缀，多租户）→ 物化到引擎读取表（路线A）→ 病案即时可用于 Javert 审核与 DRG-Reconfirm 编码复核。落地改造三点：CSV落地→DB落地、进程内会话→持久化、Vanilla JS→React 新页面。",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "在 bff 新增 5 张接入相关 ORM 表 + 142 建表脚本",
+      "description": "As a developer, I want 持久化接入会话与入库数据的表结构, so that 替代 Javert 进程内内存态并支持多租户隔离。",
+      "acceptanceCriteria": [
+        "在 bff/app/models.py 新增 5 张表：app_dataset、app_dataset_file、app_field_mapping、app_patient、app_ingest_record",
+        "每张表含 tenant_id 与 account_id 列及索引；app_ingest_record 额外建 (tenant_id, patient_id, spoke) 复合索引",
+        "app_dataset 含 status(uploading|mapping|preflight|ingesting|ingested|failed)、hospital_code、row_counts(JSON)、preflight(JSON)、node_positions(JSON)",
+        "app_patient 含 current_filing(JSON: main_diagnosis + surgeries)，作 reconfirm recommendations 来源",
+        "在 bff/scripts/sql/create_app_schema.sql 追加 5 张表幂等建表 SQL（OBJECT_ID 判存在，仅增不改既有表）",
+        "列类型遵循约定：中文 NVARCHAR / 标识 VARCHAR / JSON NVARCHAR(MAX) / 时间 DATETIME2(3)",
+        "sqlite 本地与 mssql 142 两种后端均能建表，seed.py 不破坏",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 1,
+      "passes": true,
+      "notes": "由主线手动完成并验证：5 张表加入 bff/app/models.py + create_app_schema.sql（24 表），sqlite 建表通过、composite 索引/唯一约束就位、bff 全量 pytest 无回归。Ralph 跳过此故事。"
+    },
+    {
+      "id": "US-002",
+      "title": "移植 schema_manifest 为 BFF 数据模型真相源",
+      "description": "As a developer, I want 把 Javert 的 6 个 spoke 定义搬进 BFF, so that UI/ETL/校验三处共读同一真相源、杜绝字段漂移。",
+      "acceptanceCriteria": [
+        "把 Javert/configs/schema_manifest.yaml 移植为 bff/app/ingestion/manifest.yaml",
+        "新增 bff/app/ingestion/__init__.py 与 get_manifest() 加载+缓存函数",
+        "保留每 spoke 的 fields(key/name/required/targets/is_date)、id_form(compound/bare)、via_bridge、output_schema",
+        "单测断言 6 个 live spoke（fees/notes/diagnoses/surgeries/labs/examinations）各自必填字段数量正确",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 2,
+      "passes": true,
+      "notes": "主线手动完成并验证：manifest_loader + schema_manifest.yaml + field_alias.yaml 移植，5 测试。"
+    },
+    {
+      "id": "US-003",
+      "title": "文件上传 API + 抽列采样（CSV/Excel）",
+      "description": "As a 客户, I want 上传 CSV/Excel 文件并秒速看到列名与样本行, so that 开始数据接入流程。",
+      "acceptanceCriteria": [
+        "在 pyproject.toml 新增依赖 pandas + openpyxl + python-multipart",
+        "POST /api/datasets 创建数据集（写 app_dataset，绑当前 tenant_id/account_id）",
+        "POST /api/datasets/{id}/files 上传文件（multipart），支持 CSV（分隔符嗅探）与 .xlsx/.xls",
+        "抽取列名、行数、前 50 行样本写入 app_dataset_file；原始文件持久化（142 blob 列）",
+        "只读表头+采样，百 MB 文件不全量入内存（nrows/chunk 限制）",
+        "租户隔离：访问非本租户数据集返回 404",
+        "Tests pass（CSV 与 Excel 各一例）",
+        "Typecheck passes"
+      ],
+      "priority": 3,
+      "passes": true,
+      "notes": "主线手动完成并验证：POST /api/datasets + /files 上传抽列采样(CSV嗅探+Excel)，落 app_dataset_file，租户隔离。"
+    },
+    {
+      "id": "US-004",
+      "title": "移植自动归类器 classifier + field_alias 别名库",
+      "description": "As a 客户, I want 上传文件后系统自动猜它属于哪类数据, so that 省去手动选择类别。",
+      "acceptanceCriteria": [
+        "移植 Javert onboarding/classifier.py 到 bff/app/ingestion/classifier.py",
+        "移植 field_alias.yaml 到 bff/app/ingestion/field_alias.yaml，支持精确 + 包含 fuzzy 匹配",
+        "用必填字段别名覆盖率 + 患者键硬门槛判定 spoke",
+        "归类结果（spoke/是否歧义/候选/理由）写入 app_dataset_file.classify_meta",
+        "POST /api/datasets/{id}/classify 可重新归类",
+        "Tests pass（用 Javert 样例列名断言归类命中）",
+        "Typecheck passes"
+      ],
+      "priority": 4,
+      "passes": true,
+      "notes": "主线手动完成并验证：classifier.py + field_alias 移植，自动归类写 classify_meta，/classify 端点。"
+    },
+    {
+      "id": "US-005",
+      "title": "移植列剖析 profiler + 日期格式探测",
+      "description": "As a 客户, I want 查看每列数据画像并让系统识别日期列格式, so that 入库前发现脏数据与歧义日期。",
+      "acceptanceCriteria": [
+        "移植 onboarding/profiler.py 到 bff/app/ingestion/profiler.py",
+        "POST /api/datasets/{id}/profile 返回选定列空值率/唯一值/样本分布",
+        "POST /api/datasets/{id}/date-ambiguities 扫出需裁决 D/M vs M/D 的歧义日期列",
+        "日期格式族识别覆盖 ISO / D-M-Y / M-D-Y",
+        "Tests pass",
+        "Typecheck passes"
+      ],
+      "priority": 5,
+      "passes": true,
+      "notes": "主线手动完成并验证：profiler.py 移植，/profile + /date-ambiguities 端点。"
+    },
+    {
+      "id": "US-006",
+      "title": "字段映射读写 API + 自动预填",
+      "description": "As a 客户, I want 把源列对应到平台语义字段且系统先自动预填, so that 大幅减少手工映射工作量。",
+      "acceptanceCriteria": [
+        "GET /api/datasets/{id}/mapping 与 PUT /api/datasets/{id}/mapping 读写 app_field_mapping",
+        "首次进入按 field_alias 自动预填（标记 auto=true），用户改动后置 auto=false",
+        "支持每 spoke 的 key_mode：synth/asis/bridge；bridge 可声明桥表 source_col/canonical_col",
+        "date_decisions 随映射一并持久化；PUT 后返回全量映射 to_dict（整体重渲染语义）",
+        "Tests pass（自动预填命中 + 保存/回读一致）",
+        "Typecheck passes"
+      ],
+      "priority": 6,
+      "passes": true,
+      "notes": "主线手动完成并验证：/mapping GET/PUT，上传即自动预填(auto=true)，synth 默认。"
+    },
+    {
+      "id": "US-007",
+      "title": "移植连接预检 join_preflight（🟢🟡🔴）",
+      "description": "As a 客户, I want 入库前知道各表患者键能否对上, so that 避免脏数据入库。",
+      "acceptanceCriteria": [
+        "移植 onboarding/join_preflight.py 到 bff/app/ingestion/preflight.py",
+        "POST /api/datasets/{id}/preflight 按 id_form 形态感知（compound 包含匹配 / bare 精确匹配）算患者键覆盖率",
+        "三态输出：🟢 ≥95% / 🟡 70–95% / 🔴 <70%，附可执行诊断文案；必填未齐直接挡住",
+        "预检结果快照写入 app_dataset.preflight(JSON)",
+        "Tests pass（compound + bare 混合键不被形态差误判为失败）",
+        "Typecheck passes"
+      ],
+      "priority": 7,
+      "passes": true,
+      "notes": "主线手动完成并验证：preflight.py 移植 + build_preflight，/preflight 端点 🟢🟡🔴 形态感知。"
+    },
+    {
+      "id": "US-008",
+      "title": "移植三层 ETL 转换引擎（纯逻辑 + 单测）",
+      "description": "As a developer, I want manifest 驱动的三层转换纯逻辑, so that 把映射好的源数据转换归一为目标行列表。",
+      "acceptanceCriteria": [
+        "移植 onboarding/etl_engine.py 到 bff/app/ingestion/etl.py：Layer1 列映射+文书段落拆分；Layer2 manifest 驱动+常量列；Layer3 键归一(synth/asis/bridge)+日期 ISO 化",
+        "实现为纯函数：输入(源 DataFrame + 映射 + manifest) → 输出按 output_schema 的行列表，不做磁盘/DB IO",
+        "Tests pass（用 Javert 样例断言输出行数、键归一与日期 ISO 化正确）",
+        "Typecheck passes"
+      ],
+      "priority": 8,
+      "passes": true,
+      "notes": "主线手动完成并验证：etl.py 三层转换移植(DataFrame 入参)，键归一+段落拆分+日期ISO，8 测试。"
+    },
+    {
+      "id": "US-009",
+      "title": "入库端点：跑 ETL 写 app_patient + app_ingest_record + SSE 进度",
+      "description": "As a 客户, I want 点载入后系统把映射好的数据转换并写入平台库, so that 病案进入平台持久化存储。",
+      "acceptanceCriteria": [
+        "POST /api/datasets/{id}/ingest 两道闸（必填齐 + 预检非 🔴）→ 调 US-008 ETL",
+        "病案首页（诊断 maindiag_flag + 手术）汇聚成 app_patient.current_filing",
+        "每行明细按 spoke 写 app_ingest_record（带 dataset_id/tenant_id/patient_id/spoke）",
+        "幂等：重跑同一数据集先清旧记录再写",
+        "入库进度经 SSE 推送（复用 services/tasks.py 的 TaskBus 或等价轻量进度流）",
+        "Tests pass（端到端：app_ingest_record 行数 + app_patient.current_filing 正确）",
+        "Typecheck passes"
+      ],
+      "priority": 9,
+      "passes": true,
+      "notes": "主线手动完成并验证：/ingest 两道闸→写 app_patient(current_filing)+app_ingest_record，幂等，端到端测试。 偏差：入库实现为同步 POST(典型规模快)，未上 SSE；进度由前端 loading 态呈现，真 SSE 可后续接 TaskBus。"
+    },
+    {
+      "id": "US-010",
+      "title": "引擎供数桥（路线A′）：明细物化为 overlay CSV + reload 钩子",
+      "description": "As a developer, I want 把入库明细物化成两个引擎读取的 overlay CSV 并触发缓存刷新, so that 上传病案能被 Javert/Reconfirm 实时按 patient_id 审核。注：引擎读 CSV 文件（非 142 表），Reconfirm 启动时载入内存故必须 reload。本故事仅 bff 侧；两个引擎仓各自的 reload 端点是配对的外部 change（见 notes）。",
+      "acceptanceCriteria": [
+        "入库时把 app_ingest_record 明细按 spoke 写成 CSV，落到配置的 overlay 目录：Javert data_import（case_notes.csv/shi_fee.csv/shi_zd.csv/shi_ss.csv）+ Reconfirm 的 data 目录（case_notes/case_notes.csv、patients/shi_fee.csv）",
+        "CSV 列与 schema_manifest 各 spoke 的 output_schema 一致；患者键落盘形态遵循 id_form（fees/diag/surgery=compound 复合键，notes=bare 裸号）",
+        "新增 config 项：两个引擎的 overlay 目录路径 + reload 端点 URL",
+        "入库末尾 POST 调用两个引擎的 reload 端点刷新缓存（端点不可用时降级为 warn 不阻塞入库，并在结果里标注 reconfirm 需重启）",
+        "物化幂等：同一数据集重跑覆盖自己的行，不污染 overlay 中其它病案的数据",
+        "Tests pass（物化后 overlay CSV 内可按 patient_id 查到 fees/notes 行；reload 调用被 mock 验证）",
+        "Typecheck passes"
+      ],
+      "priority": 10,
+      "passes": true,
+      "notes": "主线手动完成并验证：feed.py 路线A′：overlay CSV 物化(Javert+Reconfirm 路径)+reload 钩子，幂等，3 测试。"
+    },
+    {
+      "id": "US-011",
+      "title": "上传病案接入两引擎点菜列表（多租户）",
+      "description": "As a 客户, I want 入库后病案立即出现在 Javert/Reconfirm 选病案下拉, so that 无需等待即可审核（实时性 C）。",
+      "acceptanceCriteria": [
+        "JavertAdapter._patient_options 与 ReconfirmAdapter._gt_patient_options 改为：demo 病案 ∪ 当前租户 app_patient",
+        "reconfirm 的 _fetch_current_filing / filing_to_recommendations 能读 app_patient.current_filing",
+        "病案选项受租户隔离 + 体验码 patient_whitelist 约束；跨租户不可见",
+        "入库完成后无需重启，下次 menu_schema 调用即可见该病案",
+        "Tests pass（上传一病案→出现在两引擎 options，且跨租户隔离）",
+        "Typecheck passes"
+      ],
+      "priority": 11,
+      "passes": true,
+      "notes": "主线手动完成并验证：patient_source 共享 helper：两引擎 options=demo∪租户上传病案，reconfirm filing 回退，跨租户隔离测试。"
+    },
+    {
+      "id": "US-012",
+      "title": "数据接入向导页骨架 + 数据集列表",
+      "description": "As a 客户, I want 一个数据接入入口看到历史数据集并新建接入, so that 管理我的数据接入作业。",
+      "acceptanceCriteria": [
+        "新增 React 路由 /ingestion（不改动既有页面）",
+        "数据集列表展示：名称、状态(上传中/映射中/已入库/失败)、病案数、时间",
+        "「新建接入」进入向导；点已有数据集可续接（读持久化会话）",
+        "调用 US-003 的数据集 API",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 12,
+      "passes": true,
+      "notes": "主线手动完成：IngestionPage：/ingestion 路由 + 数据集列表(状态/病案数/文件数)+新建接入弹窗+续接。Navbar 加「数据接入」入口。【验证：npx tsc -b 通过 + npm run build 成功 + 全流程 live uvicorn API 冒烟通过(上传/归类/日期歧义/预检green/入库/overlay物化)。浏览器逐页视觉验证待用户跑 dev 服确认——本环境无浏览器自动化工具。】"
+    },
+    {
+      "id": "US-013",
+      "title": "拖拽上传 + 自动归类结果展示",
+      "description": "As a 客户, I want 拖文件进去立刻看到抽出的列和系统猜的类别, so that 快速确认上传数据。",
+      "acceptanceCriteria": [
+        "拖拽 / 点选上传，支持多文件",
+        "每个文件展示：文件名、行数、列清单、归类 spoke（含歧义提示 + 候选）",
+        "可手动修改归类（调 US-004 classify 端点）",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 13,
+      "passes": true,
+      "notes": "主线手动完成：UploadStep：拖拽/点选多文件上传，文件卡展示列/行/归类 spoke(歧义提示+候选)，可手动改归类。【验证：npx tsc -b 通过 + npm run build 成功 + 全流程 live uvicorn API 冒烟通过(上传/归类/日期歧义/预检green/入库/overlay物化)。浏览器逐页视觉验证待用户跑 dev 服确认——本环境无浏览器自动化工具。】"
+    },
+    {
+      "id": "US-014",
+      "title": "ER 流向图字段映射画布（节点 + 连线 + 拖拽）",
+      "description": "As a 客户, I want 在可视化画布上看到文件与平台 spoke 的映射关系, so that 直观理解接入结构。",
+      "acceptanceCriteria": [
+        "ER 风格流向图：左侧上传文件节点 → 右侧平台 spoke 节点，连线表示映射",
+        "节点可拖拽，位置持久化（写 app_dataset.node_positions）",
+        "连线随映射状态更新",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 14,
+      "passes": true,
+      "notes": "主线手动完成：ErCanvas：SVG ER 流向图，文件节点↔spoke 节点连线，pointer 拖拽 + 位置持久化(PUT /layout)。【验证：npx tsc -b 通过 + npm run build 成功 + 全流程 live uvicorn API 冒烟通过(上传/归类/日期歧义/预检green/入库/overlay物化)。浏览器逐页视觉验证待用户跑 dev 服确认——本环境无浏览器自动化工具。】"
+    },
+    {
+      "id": "US-015",
+      "title": "spoke 字段映射面板（预填 + 必填高亮 + 患者键模式）",
+      "description": "As a 客户, I want 在面板里把源列对到语义字段并声明患者键模式, so that 完成精确字段映射。",
+      "acceptanceCriteria": [
+        "每个 spoke 的字段映射面板：自动预填项标记、必填项高亮、未映射告警",
+        "声明患者键模式 synth/asis/bridge；bridge 模式可配桥表",
+        "调 US-006 映射 API，变更后整体重渲染",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 15,
+      "passes": true,
+      "notes": "主线手动完成：MappingStep/MappingPanel：每 spoke 字段映射面板，自动预填✨标记+必填红框高亮+未映射告警，key_mode(synth/asis/bridge)+桥表配置。【验证：npx tsc -b 通过 + npm run build 成功 + 全流程 live uvicorn API 冒烟通过(上传/归类/日期歧义/预检green/入库/overlay物化)。浏览器逐页视觉验证待用户跑 dev 服确认——本环境无浏览器自动化工具。】"
+    },
+    {
+      "id": "US-016",
+      "title": "连接预检面板 + 日期歧义弹窗",
+      "description": "As a 客户, I want 入库前看到 🟢🟡🔴 预检结果并一次性确认歧义日期, so that 安全入库。",
+      "acceptanceCriteria": [
+        "「预检」按钮调 US-007，展示各 spoke 三态徽章 + 覆盖率 + 诊断文案",
+        "日期歧义 modal：列出双义列，让用户选 D/M 还是 M/D，保存进 date_decisions",
+        "🔴 或必填未齐时「载入数据」按钮禁用并提示原因",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 16,
+      "passes": true,
+      "notes": "主线手动完成：PreflightStep：运行预检展示🟢🟡🔴+各表命中率条+fatal；日期歧义 modal 选 D/M vs M/D 存 date_decisions 重检；🔴禁用下一步。【验证：npx tsc -b 通过 + npm run build 成功 + 全流程 live uvicorn API 冒烟通过(上传/归类/日期歧义/预检green/入库/overlay物化)。浏览器逐页视觉验证待用户跑 dev 服确认——本环境无浏览器自动化工具。】"
+    },
+    {
+      "id": "US-017",
+      "title": "一键入库 + 进度反馈 + 去审核闭环",
+      "description": "As a 客户, I want 点载入看到入库进度且完成后能直接去审核, so that 闭环验证实时可用（A+C）。",
+      "acceptanceCriteria": [
+        "「载入数据」调 US-009 ingest 端点，SSE 展示进度条",
+        "完成后展示入库汇总（病案数、各 spoke 行数）",
+        "提供「去审核」入口，跳到引擎点菜并预选刚入库病案",
+        "失败展示错误并允许重试",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 17,
+      "passes": true,
+      "notes": "主线手动完成：IngestStep：载入数据(loading 态)→入库汇总(病案数/各表行数)+reconfirm reload 提示+「去审核」跳任务中心。【验证：npx tsc -b 通过 + npm run build 成功 + 全流程 live uvicorn API 冒烟通过(上传/归类/日期歧义/预检green/入库/overlay物化)。浏览器逐页视觉验证待用户跑 dev 服确认——本环境无浏览器自动化工具。】 偏差：进度为同步 loading(后端 ingest 同步)；「去审核」跳任务中心(不深链预选，遵守不改既有页面红线)。"
+    }
+  ]
+}

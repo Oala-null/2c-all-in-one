@@ -1,0 +1,121 @@
+[
+  {
+    "patient_id": "J66252",
+    "name": "赵某某",
+    "dept": "内分泌科",
+    "current_filing": {
+      "main_diagnosis": {"code": "C73.x00", "name": "甲状腺恶性肿瘤"},
+      "surgeries": [{"code": "06.2", "name": "甲状腺部分切除术"}]
+    },
+    "mock_phase1": {
+      "main_diagnosis": {"code": "E05.000", "name": "甲状腺功能亢进症"},
+      "surgeries": [{"code": "06.2", "name": "甲状腺部分切除术"}]
+    },
+    "mock_review": {
+      "main_diagnosis": {
+        "code": "C73.x00",
+        "name": "甲状腺恶性肿瘤",
+        "decision": "ACCEPT",
+        "external_input": {"code": "C73.x00", "name": "甲状腺恶性肿瘤", "source_hint": "病案首页主诊断"},
+        "note_based_reasoning": "病理报告示甲状腺乳头状癌，术后诊断与主诊断 C73.x00 一致，文书充分支持。",
+        "evidence_chain": [
+          {"source": "文书", "text": "病理：甲状腺乳头状癌（pT1N0M0）", "weight": 0.95},
+          {"source": "文书", "text": "出院诊断：甲状腺恶性肿瘤", "weight": 0.9}
+        ],
+        "decision_reason": "identical"
+      },
+      "surgeries": [
+        {
+          "code": "06.2",
+          "name": "甲状腺部分切除术",
+          "decision": "ACCEPT",
+          "external_input": {"code": "06.2", "name": "甲状腺部分切除术", "source_hint": "病案首页手术"},
+          "note_based_reasoning": "手术记录载行右侧甲状腺部分切除，与编码 06.2 相符，文书支持。",
+          "evidence_chain": [
+            {"source": "文书", "text": "手术记录：右侧甲状腺部分切除术", "weight": 0.92}
+          ],
+          "decision_reason": "contained"
+        }
+      ]
+    }
+  },
+  {
+    "patient_id": "K03341",
+    "name": "钱某某",
+    "dept": "普外科",
+    "current_filing": {
+      "main_diagnosis": {"code": "E04.100", "name": "非毒性单个甲状腺结节"},
+      "surgeries": [{"code": "06.39", "name": "其他甲状腺切除术"}]
+    },
+    "mock_phase1": {
+      "main_diagnosis": {"code": "E04.100", "name": "非毒性单个甲状腺结节"},
+      "surgeries": [{"code": "06.39", "name": "其他甲状腺切除术"}]
+    },
+    "mock_review": {
+      "main_diagnosis": {
+        "code": "E04.100",
+        "name": "非毒性单个甲状腺结节",
+        "decision": "ACCEPT",
+        "external_input": {"code": "E04.100", "name": "非毒性单个甲状腺结节", "source_hint": "病案首页主诊断"},
+        "note_based_reasoning": "超声及术后病理示非毒性单个结节，主诊断 E04.100 有文书支持，采纳。",
+        "evidence_chain": [
+          {"source": "文书", "text": "甲状腺超声：单发实性结节，TI-RADS 3 类", "weight": 0.88}
+        ],
+        "decision_reason": "identical"
+      },
+      "surgeries": [
+        {
+          "code": "06.39",
+          "name": "其他甲状腺切除术",
+          "decision": "ACCEPT",
+          "external_input": {"code": "06.39", "name": "其他甲状腺切除术", "source_hint": "病案首页手术"},
+          "note_based_reasoning": "手术记录行甲状腺次全切除，归入 06.39 其他甲状腺切除术合理，文书支持。",
+          "evidence_chain": [
+            {"source": "文书", "text": "手术记录：甲状腺次全切除术", "weight": 0.9}
+          ],
+          "decision_reason": "contained"
+        }
+      ]
+    }
+  },
+  {
+    "patient_id": "J18906",
+    "name": "孙某某",
+    "dept": "神经外科",
+    "current_filing": {
+      "main_diagnosis": {"code": "Q28.200", "name": "脑动静脉畸形"},
+      "surgeries": [{"code": "38.81", "name": "其他血管手术"}]
+    },
+    "mock_phase1": {
+      "main_diagnosis": {"code": "Q28.200", "name": "脑动静脉畸形"},
+      "surgeries": [{"code": "38.61", "name": "脑血管切除术"}]
+    },
+    "mock_review": {
+      "main_diagnosis": {
+        "code": "Q28.200",
+        "name": "脑动静脉畸形",
+        "decision": "ACCEPT",
+        "external_input": {"code": "Q28.200", "name": "脑动静脉畸形", "source_hint": "病案首页主诊断"},
+        "note_based_reasoning": "DSA 及影像示脑动静脉畸形，主诊断 Q28.200 与文书一致，采纳。",
+        "evidence_chain": [
+          {"source": "文书", "text": "DSA：左额叶动静脉畸形，供血动脉为大脑中动脉分支", "weight": 0.93}
+        ],
+        "decision_reason": "identical"
+      },
+      "surgeries": [
+        {
+          "code": "38.81",
+          "name": "其他血管手术",
+          "decision": "REJECT",
+          "external_input": {"code": "38.81", "name": "其他血管手术", "source_hint": "病案首页手术"},
+          "note_based_reasoning": "手术记录载行脑动静脉畸形切除（含病变脑血管切除），术式更贴合 38.61 脑血管切除术；首页填 38.81 其他血管手术与文书所述术式不符，建议核查。",
+          "evidence_chain": [
+            {"source": "文书", "text": "手术记录：开颅脑动静脉畸形切除术，切除畸形血管团", "weight": 0.9},
+            {"source": "手术门控", "text": "术式描述指向脑血管切除（38.61），非笼统的其他血管手术（38.81）", "weight": 0.8}
+          ],
+          "decision_reason": "llm_reject"
+        }
+      ]
+    }
+  }
+]

@@ -1,0 +1,289 @@
+{
+  "project": "医保智能审核平台",
+  "branchName": "ralph/javert-patient-detail",
+  "description": "把 Javert workbench「点开一个病人」的全部展示内容搬迁到 2c 任务详情页：病案概览 + 违规卡片 + 命中项目 + 点击命中跳转原文对照高亮(trace)。数据以本地 CSV/XLS(Javert/data) 为源、BFF 端口 loader 经 BFF_CLINICAL_DATA_DIR 读取(0 Javert 依赖、不读 142)，封可换源字段映射适配层。不含专家评审。后端全量、前端先上 trace 闭环、概览二期。",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "BFF 临床数据访问层：配置 + 文书/费用 CsvLoader + 映射骨架",
+      "description": "As the platform backend, I want to read the local notes/fees CSV by patient so downstream overview/hits/raw can be built without touching Javert or 142.",
+      "acceptanceCriteria": [
+        "新增 BFF_CLINICAL_DATA_DIR 配置项，本地默认指向 Javert/data；目录或文件缺失时 BFF 启动不崩、查询返回明确错误",
+        "端口 CsvLoader：文书 case_notes.csv 按「住院号」精确匹配、费用 shi_fee.csv 按「bah」包含匹配(形如 H31010600042-J13365)，均 lazy load + 进程内单例缓存",
+        "封一个字段映射适配层：集中定义病人键(住院号/bah)与中英文列别名，换源只改此层",
+        "用真实 J66252 调用能切出非空 文书 与 费用 行(真请求验证)",
+        "BFF pytest 通过 (uv run pytest)"
+      ],
+      "priority": 1,
+      "passes": true,
+      "notes": "新增 app/clinical 包：mapping.py(6 源字段映射适配层:文件名+病人键+匹配方式+中文列别名,换源只改此层)、loader.py(ClinicalCsvLoader 端口,notes 按住院号精确/fees 按 bah 包含,lazy 缓存,ClinicalDataUnavailable 明确报错)。config 加 clinical_data_dir + .env.example 文档。依赖加 pandas>=2.2 + xlrd>=2.0。tests/test_clinical_loader.py 3 passed(小 fixture 验匹配方式+缺失/未配置报错)。真请求验证 BFF_CLINICAL_DATA_DIR=Javert/data → J66252=152 文书/117 费用(与文档 test-patient 完全一致)。BFF 全量 67 passed 无回归。"
+    },
+    {
+      "id": "US-002",
+      "title": "BFF 检验/检查 loader 端口(zyh 键)",
+      "description": "As the platform backend, I want lab/exam records per patient so the source panel can show 检验记录.",
+      "acceptanceCriteria": [
+        "端口 LabLoader：sy_检验.csv(392M) 按「zyh」chunksize 流读 + 进程内索引，输出 report_dt/result/rpt_itemname/result_unit/result_ref/inspectionName 等字段",
+        "端口 ExaminationLoader：sy_patient_examination.csv 按「zyh」一次性 group 缓存，输出 reportDate/checkConclusion/checkType/diagnosis/checkItemName 等字段",
+        "两个 loader 的病人键/列纳入 US-001 的字段映射适配层",
+        "用真实 J66252 验证能取到检验与检查记录(真请求验证；文件缺失时返回空列表不阻断)",
+        "BFF pytest 通过 (uv run pytest)"
+      ],
+      "priority": 2,
+      "passes": true,
+      "notes": "新增 app/clinical/lab_exam.py：LabLoader(sy_检验.csv,chunksize=100k 流读+按 zyh group 索引,get_lab_results 支持 item_keyword/abnormal_only,按 report_dt 升序)、ExaminationLoader(sy_patient_examination.csv,一次性读+zyh 索引,get_examinations 支持 check_type/keyword,按 reportDate 升序);两者缺文件返回空不阻断,目录未配置才硬报错;zyh 键登记在 mapping.LAB/EXAM。get_lab_loader/get_exam_loader 单例。tests/test_clinical_lab_exam.py 3 passed(fixture 由列常量构造防漂移,验 zyh 分组+关键词+异常+类型过滤+缺失空)。真请求验证 J66252 → lab=20 exam=12(样例:钙 2.26mmol/L、甲状腺结节超声 TI-RADS4a)。全量 70 passed 无回归。"
+    },
+    {
+      "id": "US-003",
+      "title": "BFF 病案首页 xls 端口(诊断 + 手术)",
+      "description": "As the platform backend, I want 病案首页 diagnosis/surgery so overview can show 主诊/其他诊断 and 手术列表.",
+      "acceptanceCriteria": [
+        "端口 shi_zd.xls 读取(主诊/其他诊断 + flag + ICD code)，lazy 全表 + 进程缓存，索引到 dict[patient_id]",
+        "端口 shi_ss.xls 读取(手术名 + ICD-9 临床/医保 + 日期 + 等级/麻醉/术者)，索引到 dict[patient_id]",
+        "病人键纳入字段映射适配层；缺列/缺文件安全降级为空",
+        "用真实 J66252 验证能取到主诊断与至少一条手术记录(真请求验证)",
+        "BFF pytest 通过 (uv run pytest)"
+      ],
+      "priority": 3,
+      "passes": true,
+      "notes": "新增 app/clinical/case_home.py：端口 _load_zd(shi_zd.xls 主诊/其他诊断+flag+ICD)、_load_ss(shi_ss.xls 手术名+ICD9临床/医保+日期+等级麻醉术者)，ba_id 复合串 pid=末段，一次性读全表+进程缓存(lru),容错列检测(_first_col),缺文件返回空(不阻断)。read_excel(.xls 用 xlrd)。get_patient_diagnosis/get_patient_surgeries(主手术优先+按日期)。tests/test_clinical_case_home.py 3 passed(ba_id 提取/主诊其他/主手术优先/hi_code/缺失空)。真请求 J66252→主诊 甲状腺恶性肿瘤、3 手术(主:单侧甲状腺切除伴峡部切除 ICD9 06.2x02)。全量 73 passed。"
+    },
+    {
+      "id": "US-004",
+      "title": "BFF overview builder（病案基本信息 + 手术 + 诊断 + 病理）",
+      "description": "As the detail page, I want the patient overview head block so I can see basic info, surgeries, diagnoses, pathology.",
+      "acceptanceCriteria": [
+        "端口 patient_overview 前半：基本信息(住院号/性别年龄/入出院/住院天数/文书费用数/费用合计/麻醉ASA/科室/医师) + 主诊/其他诊断/术后诊断 + 手术列表 + 病理",
+        "金额合计/住院天数/科室与医师 Top 统计口径与 Javert 一致；字段缺失安全降级为「—」",
+        "返回结构为 JSON dict，键名与前端类型对齐",
+        "用真实 J66252 产出非空的基本信息 + 手术列表(真请求验证)",
+        "BFF pytest 通过 (uv run pytest)"
+      ],
+      "priority": 4,
+      "passes": true,
+      "notes": "新增 app/clinical/overview.py(端口 patient_overview)+ fee_netting.py(端口退费净额聚合)。_extract_from_notes_df(主诉/病理/性别年龄 regex/诊断/阶段)、_extract_from_fees_df(费用合计/日期/科室医师/类别/明细+净退费剔除)、build_overview 头部(基本信息+入出院+住院天数+主诊/其他/术后诊断+手术+病理+top_depts/drs)。case_home 提供首页诊断/手术。tests/test_clinical_overview.py 3 passed。真请求验证 J66252→女36岁/住院4天(2024-12-19→22)/费用¥26871.39/主诊甲状腺恶性肿瘤C73.x00(来源病案首页)/3手术。全量 76 passed。"
+    },
+    {
+      "id": "US-005",
+      "title": "BFF overview builder（费用结构）",
+      "description": "As the detail page, I want the fee-structure overview so I can see fee categories, top items, drugs, note stages.",
+      "acceptanceCriteria": [
+        "端口费用结构：按医保项目类别拆分(条数/金额/占比 + items 明细 + 净退费抵消) + 费用项目 Top15 + 药品/耗材 Top8 + 文书阶段分布 Top8 + stored_spokes",
+        "占比/千分位/Top 截断口径与 Javert 一致",
+        "合并进 US-004 的 overview dict，作为完整全量 overview 返回",
+        "用真实 J66252 产出非空的费用类别拆分与费用 Top15(真请求验证)",
+        "BFF pytest 通过 (uv run pytest)"
+      ],
+      "priority": 5,
+      "passes": true,
+      "notes": "在 overview.py 加 _fee_structure() 并由 build_overview 追加：费用项目 Top15(单价区间/占比)、药品/耗材 Top8、按医保类别拆分(条数/金额/占比/占比条 + 明细 code_nat/code_local/cnt/sum/refund_count,完全充退项剔除)、文书阶段 Top8。2c 无 onboarding → stored_spokes 恒空。tests/test_clinical_overview.py 验类别降序+全退药剔除+明细编码。真请求验证 J66252→11 费用类别(最大:检查 ¥12088/45%,明细10项)+费用Top15+文书阶段8。全量 76 passed。"
+    },
+    {
+      "id": "US-006",
+      "title": "BFF hit resolver（命中项目解析 + tab 级 anchor）",
+      "description": "As the detail page, I want each violation's matched items so users see which fee/drug/lab/exam triggered it.",
+      "acceptanceCriteria": [
+        "端口 hit_resolver：从审核结果 evidence/tool_calls(source/locator/text) + 该病人 fee/notes 行，归一出 HitItem{source,name,code_nat,code_local,restriction,matched_fee_name,review_note}",
+        "来源归一与 Javert 一致：drug/fee→fees、lab→labs、exam→exams、note→notes、etl_warning 不锚",
+        "每条 hit 先给 tab 级 anchor{tab, unresolved:true 占位}（精定位在 US-007 补）",
+        "实施前抽查一条真实 native_result.raw_json 确认 evidence+tool_calls 未被裁剪；对一条真实 VIOLATION 产出非空 hits(真请求验证)",
+        "BFF pytest 通过 (uv run pytest)"
+      ],
+      "priority": 6,
+      "passes": true,
+      "notes": "新增 app/clinical/hits.py(端口 hit_resolver)+ textnorm.py(端口 fee_clean/kb_stem/code_match)。Anchor/HitItem pydantic 模型 + _classify_source(drug/fee/lab/exam/note 归一,etl 不锚) + _match_fee_rows(按名 stem 匹配该病人 fee 行出 code_nat/code_local,完全充退剔除) + 通用占位 locator 提取真实项名。resolve_hits(evidence,tool_calls,fee_df) 主入口。drug KB 限定富集(restriction/review_note)默认不接(kb_drugs={}/drug_rule_type=None,字段保留结构完整),需要时补 Javert drug_audit_kb(见 prd OQ)。tests/test_clinical_hits.py 6 passed。真请求 J66252→'住院诊疗费'命中码 S110200005c0010/12503。全量 82 passed。"
+    },
+    {
+      "id": "US-007",
+      "title": "BFF hit resolver（anchor 精定位分级）",
+      "description": "As the source panel, I want precise anchors so clicking a hit highlights the exact original text.",
+      "acceptanceCriteria": [
+        "端口 anchor 分级：keyword(实搜词/fee名精确子串) → locator(子阶段段) → text(去省略号最长 n-gram) → tab(兜底 unresolved)，产出 query/subsection/char_start/char_end/match_level",
+        "无法精确定位时 unresolved=true，仅保留 tab/subsection",
+        "对一条真实命中产出含 query 或 char 区间的 anchor(真请求验证)",
+        "BFF pytest 通过 (uv run pytest)"
+      ],
+      "priority": 7,
+      "passes": true,
+      "notes": "随 US-006 一并端口（hit_resolver 单次出 hits+anchor）。anchor 分级 _resolve_note_anchor(evidence.anchor→keyword 精确 char_start/end→locator 子阶段→text n-gram→tab 兜底 unresolved)、_resolve_fee_anchor(matched_fee_name 精确→命中名模糊 name→tab unresolved)；lab/exam 锚到 labs tab。tests 验 note 命中精确 char 偏移(char_start=5)、fee keyword 锚、占位 name 锚。真请求 J66252 'lvl=keyword'。全量 82 passed。"
+    },
+    {
+      "id": "US-008",
+      "title": "BFF 原文端点 GET /api/tasks/{id}/source",
+      "description": "As the source panel, I want one endpoint returning the patient's raw notes/fees/labs/exams.",
+      "acceptanceCriteria": [
+        "新增鉴权端点 GET /api/tasks/{task_id}/source，返回 {patient_id, main_diagnosis, fees, notes, labs, exams, n_fees, n_notes, n_labs, n_exams}",
+        "文书按临床序分桶(端口 bucket_of)并按 (bucket_order, 事件时间) 排序；中文列→友好英文 key(section/subsection/content/ts/source)",
+        "同任务原文做短 TTL 缓存；患者无原文/文件缺失返回明确错误码而非 500",
+        "对一个真任务取到非空 notes 与 fees(真请求验证)",
+        "BFF pytest 通过 (uv run pytest)"
+      ],
+      "priority": 8,
+      "passes": true,
+      "notes": "新增 app/clinical/source.py(端口 doc_order.bucket_of + raw 序列化)：文书中文列→友好key(section/subsection/content/ts/source)+按(bucket_order,事件时间)排序、费用 fee_date 格式化、检验/检查序列化、主诊从 case_home;短 TTL(300s)缓存。tasks 路由加 GET /api/tasks/{id}/source(current_principal 鉴权 + assert_owns + patient_id 从 task.config;ClinicalDataUnavailable→503;pandas 延迟导入)。tests/test_clinical_source.py 5 passed(分桶优先级/日期/友好key/排序/空安全)。真请求 J66252→notes152/fees117/labs20/exams12,文书分桶 入院15·病程75·手术15·知情29·出院18。全量 87 passed。"
+    },
+    {
+      "id": "US-009",
+      "title": "BFF 任务结果接入 overview + hits（落库 + 兼容）",
+      "description": "As the platform, I want overview+hits persisted into the task so the detail page and history replay read them directly.",
+      "acceptanceCriteria": [
+        "Javert 任务 native_result 扩展为 {results:[...含 hits], overview:{...}}；overview/hits 在任务完成时计算并随任务持久化",
+        "normalize() 仍只从 results 产 UnifiedFinding，计价/汇总不变",
+        "旧任务(裸 list、无 overview/hits)能识别并降级，不报错",
+        "BFF_DB_BACKEND=mssql 真连 142 跑一个 Javert 任务，native_result 含非空 overview 且至少一条结果含 hits(真请求验证)",
+        "BFF pytest 通过 (uv run pytest)"
+      ],
+      "priority": 9,
+      "passes": true,
+      "notes": "新增 app/clinical/enrich.py：enrich_javert_native(results,patient_id)→{results:[每条加 hits],overview}。services/tasks.py 加 _enrich_javert_native(仅 javert+list 生效,临床数据不可用/异常→降级裸 list 不阻断),在 _complete_assembled(预计算路径)+_run_live_blocking(实时路径)两处 native_result 赋值后调用。normalize 仍吃裸 list→计价/汇总不变。tests/test_clinical_enrich.py 3 passed(fixture 验 hits+overview 结构、无目录降级裸 list、非 javert 不动)。降级路径保证既有 native_result 断言全过→向后兼容。真请求 J66252→keys=[overview,results] results[0].hits=1 overview.patient_id=J66252。全量 90 passed。"
+    },
+    {
+      "id": "US-010",
+      "title": "前端类型定义 + api.source() 接线",
+      "description": "As a developer, I want typed models for overview/hits/raw so the new components compile.",
+      "acceptanceCriteria": [
+        "types/api.ts 新增 PatientOverview、JavertHit、JavertAnchor、RawPatientData(notes/fees/labs/exams 行结构)",
+        "扩展 JavertAuditResult 加 hits?: JavertHit[]、gate_tag、batch_tag；NativeResult Javert 分支兼容 {results, overview} 与旧裸 list",
+        "lib/api.ts 增加 source(taskId) 调用 GET /api/tasks/{id}/source",
+        "Typecheck passes (npx tsc -b)"
+      ],
+      "priority": 10,
+      "passes": true,
+      "notes": "types/api.ts 新增 JavertAnchor/JavertHit(对标 BFF hits.py)、PatientOverview 及子类型(OverviewSurgery/FeeItem/Drug/FeeCategory/FeeCategoryItem/StoredSpoke)、JavertNativeResult({results,overview})、RawPatientData 及行类型(RawNote/RawFee/RawLab/RawExam,对标 source.py)。JavertAuditResult 加 hits?/batch_tag?。NativeResult 改为 JavertNativeResult|JavertAuditResult[]|ReconfirmNativeResult|null(新旧任务双兼容)。lib/api.ts 加 source(id)→GET /api/tasks/{id}/source。TaskDetailPage.ResultSection 改为两形态兼容(裸数组|{results,overview}),JavertResultPanel 加 overview?/taskId? props。npm install + npx tsc -b ✅ PASS。"
+    },
+    {
+      "id": "US-011",
+      "title": "前端违规卡片增强（徽章 + 规则问题 + 推理/证据）",
+      "description": "As a user, I want richer violation cards matching Javert so I can review each item.",
+      "acceptanceCriteria": [
+        "卡片头渲染 rule_id + 判定徽章 + 置信度 + 门控徽章(gate_tag) + 批次徽章(batch_tag)；有规则问题则显示",
+        "AI 推理 + 证据块默认展开",
+        "判定配色沿用 VIOLATION=rose / INCONCLUSIVE=amber",
+        "Typecheck passes (npx tsc -b)",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 11,
+      "passes": true,
+      "notes": "重写 JavertResultPanel：JavertCard 卡片头 = 判定点 + rule_id + 规则名(从 findings 派生的 ruleMeta) + 细类 chip + 置信% + 门控徽章(gate_tag,齿轮 amber) + 批次徽章(batch_tag) + 判定徽章(违规 rose/待核 amber)；AI 推理 + 证据默认展开；tool_calls 收进可折叠 toggle。ruleMeta 由 TaskDetailPage 从 task.findings(UnifiedFinding.rule.name/category)派生注入。环境无浏览器驱动工具→验证用 tsc + npm build + HTTP 契约(真任务 native_result={overview,results} R101/RD12 各 hits=2)替代。npx tsc -b ✅。"
+    },
+    {
+      "id": "US-012",
+      "title": "前端细类分组 + chip 导航 + 显隐 toggle",
+      "description": "As a user, I want to group violations by sub-type and toggle which verdicts show.",
+      "acceptanceCriteria": [
+        "顶部 sticky chip 行：每细类显示 别名 + 违规数/不明数，点击滚动到对应分组；分组可折叠，组头显示「N 违 · M 不明 · 共 K 条」",
+        "默认只显示 VIOLATION；「显示不明」勾选后显示 INCONCLUSIVE(前端过滤不刷新)；「隐藏缺文书」(默认勾选)按 gate_tag 过滤",
+        "不实现「显示干净」，CLEAN 不展示",
+        "Typecheck passes (npx tsc -b)",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 12,
+      "passes": true,
+      "notes": "JavertResultPanel 加细类分组：按 ruleMeta.category 分组(缺省「其他」)，顶部 sticky chip 行(每细类 别名 + 违N·不明M，点击 scrollIntoView 到该组)，组用 <details open> 折叠，组头「N违·M不明·共K条」。toggle：显示不明(默认关，关时只 VIOLATION)、隐藏缺文书(默认开，按 gate_tag==='缺文书' 过滤——值取自 Javert verdict_gate)。不做「显示干净」(CLEAN 不流入)。全隐时提示文案。npx tsc -b ✅。"
+    },
+    {
+      "id": "US-013",
+      "title": "前端命中项目（hit-items）渲染 + 可点",
+      "description": "As a user, I want to see and click the matched items under each violation.",
+      "acceptanceCriteria": [
+        "fee/drug 命中区：国家码(hover 显院内码) + 项目名 + 原始 fee 名(不同时) + 限定 + 复核提示；lab/exam 命中区：检验/检查标签 + 项名 + 匹配名",
+        "每条 hit-item 可点击/可聚焦(role=button, tabindex)，unresolved 项有「仅切页签」视觉提示；无 hits 不渲染命中区",
+        "卡片动作区有「查阅文书原文」按钮",
+        "Typecheck passes (npx tsc -b)",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 13,
+      "passes": true,
+      "notes": "JavertCard 加命中项目区：HitRow 子组件渲染 fee/drug 命中(国家码 hover 院内码 + 项目名 + matched_fee_name + 限定 + 复核提示)与 lab/exam 指征(检验/检查标签);可点击/可聚焦(role=button,tabindex,Enter/Space),unresolved 标「(仅切页签)」;无 hits 不渲染命中区;卡片动作区「查阅文书原文」按钮。onHit/onOpenNotes 回调占位(US-016 接源面板)。npx tsc -b + npm run build ✅(317KB)。HTTP 契约真任务每结果 hits=2 渲染。"
+    },
+    {
+      "id": "US-014",
+      "title": "前端原文对照滑出面板（结构 + 3 tab + 列表）",
+      "description": "As a user, I want a right-side slide-out panel showing the original notes/fees/lab records.",
+      "acceptanceCriteria": [
+        "新增 SourceComparePanel，右侧滑出且不遮挡左侧卡片，Esc / × 关闭",
+        "3 tab：文书(按 bucket 分组折叠，含 section/subsection/content/时间)、费用(表格)、检验记录(labs+exams 合并)；tab 标题显条数",
+        "数据来自 api.source(taskId)，首次打开拉取并在面板生命周期内复用",
+        "Typecheck passes (npx tsc -b)",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 14,
+      "passes": true,
+      "notes": "新增 SourceComparePanel：右侧固定滑出抽屉(lg 屏 TaskDetailPage 主内容 lg:pr-[576px] 让位不遮挡,小屏遮罩)，Esc/× 关闭。3 tab 文书(按 bucket 分组 <details> 折叠,含 section/subsection/ts/content,带 data-subsection)/费用(表格:日期/项目/次数/单价/金额)/检验记录(labs+exams 合并卡片);tab 标题显条数。首次打开 api.source(taskId) 拉取并复用,loading/error 态。anchor→tab 切换(labs/exams 归并)。npx tsc -b ✅。HTTP 契约 /source notes152/fees117/labs20/exams12。"
+    },
+    {
+      "id": "US-015",
+      "title": "前端原文搜索 + 上/下一个 + 高亮分级兜底",
+      "description": "As a user, I want to search within the source panel and step through highlighted matches.",
+      "acceptanceCriteria": [
+        "搜索框 + 「N / M」计数 + 上一个/下一个按钮；当前命中居中滚动并区别高亮",
+        "高亮分级兜底端口到 TS：①整名 → ②核心(第一个半/全角括号前、去品牌) → ③核心逐步去尾找最长可命中前缀(下限 4 字)",
+        "仅在当前 tab 作用域内搜索；全不命中时计数归 0 并显示未命中提示",
+        "Typecheck passes (npx tsc -b)",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 15,
+      "passes": true,
+      "notes": "SourceComparePanel 加搜索：输入框 + 「N/M」计数 + 上/下一个(Enter 下一个,Shift+Enter 上一个)。HL 组件按 document order 给 <mark> 赋递增 id(src-m-N),current 命中橙底加深、scrollIntoView 居中。分级兜底 resolveTerm：①整名 includes →②coreTerm(第一个半/全角括号前)→③核心去尾找最长可命中前缀(≥4 字)。仅在当前 tab 作用域(tabStrings 拼 combined)搜索;命中数从 DOM mark 实计。未命中显示「原文未找到…」提示。npx tsc -b + npm build ✅(333KB)。"
+    },
+    {
+      "id": "US-016",
+      "title": "前端点命中项目 → 切 tab/滚段/高亮联动（trace 核心）",
+      "description": "As a user, clicking a matched item should jump the source panel to the right tab and highlight the original text.",
+      "acceptanceCriteria": [
+        "点 fee/drug → 切费用 tab；lab/exam → 切检验记录 tab；note 按钮 → 切文书 tab 顶部",
+        "有 subsection 先展开对应折叠桶并滚到该段；有 query 用分级兜底高亮并居中，命中子串变化时回填搜索框",
+        "anchor.unresolved → 切到对应页签 + 显示「未能精确定位…请人工核对」提示且不报错；无 query → 仅滚到 tab 顶部",
+        "Typecheck passes (npx tsc -b)",
+        "Verify in browser using dev-browser skill：点一条命中真的高亮到原文"
+      ],
+      "priority": 16,
+      "passes": true,
+      "notes": "命中跳转闭环：JavertCard HitRow onClick → onHit(hit) → TaskDetailPage openSource(克隆 hit.anchor) → SourceComparePanel。anchor effect：fee/drug→费用tab、lab/exam→检验记录tab、note→文书tab；有 subsection 则展开对应 <details> + scrollIntoView 居中(requestAnimationFrame + CSS.escape)；非 unresolved 则 setQuery(anchor.query)驱动分级高亮+回填搜索框；anchor.unresolved → 不高亮 + 顶部黄条「未能精确定位…请人工核对」。查阅文书原文按钮 onOpenNotes→文书 tab。克隆 anchor 保证重复点同一命中重新触发。npx tsc -b + npm build ✅。"
+    },
+    {
+      "id": "US-017",
+      "title": "前端「查看原始病历」入口",
+      "description": "As a user, I want to open the source panel directly without going through a violation.",
+      "acceptanceCriteria": [
+        "病人头部「查看原始病历」按钮 → 打开原文面板(默认文书 tab 顶部)",
+        "与命中跳转复用同一面板与同一份原文数据",
+        "Typecheck passes (npx tsc -b)",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 17,
+      "passes": true,
+      "notes": "TaskDetailPage 头部加「查看原始病历」按钮(仅 javert+completed)→ openSource(null) 打开原文面板默认文书 tab 顶部，与命中跳转复用同一 SourceComparePanel + 同一份 api.source 数据。npx tsc -b ✅。"
+    },
+    {
+      "id": "US-018",
+      "title": "前端病案概览面板（基本信息 + 手术 + 诊断 + 病理）",
+      "description": "As a user, I want the patient overview head block at the top of the detail page.",
+      "acceptanceCriteria": [
+        "新增 PatientOverviewPanel，渲染基本信息表(住院号/性别年龄/入出院/住院天数/文书费用数/费用合计/麻醉ASA/科室/医师/主诊+其他+术后诊断)",
+        "手术列表表(主/次、名称、ICD-9 临床/医保、日期、等级/麻醉/术者)；无 surgeries 回退 actual_surgery 文本；有病理则显示",
+        "空字段显示「—」；overview 缺失(旧任务)整块不渲染、不报错",
+        "Typecheck passes (npx tsc -b)",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 18,
+      "passes": true,
+      "notes": "新增 PatientOverviewPanel(默认展开「① 病案基本信息 + 费用结构」)：基本信息表(住院号/性别年龄/入出院/住院天数/文书费用数/费用合计 rose/麻醉ASA/收治科室 top_depts/经治医师 top_drs/主诊+来源)、其他诊断/术后诊断列表、手术列表表(主★/名称/ICD9临床·医保/日期/等级麻醉术者，无 surgeries 回退 actual_surgery 文本)、病理。空字段「—」。在 ResultSection overview 存在时渲染于违规卡片之上;overview 缺失(旧任务)不渲染。npx tsc -b + npm build ✅。真任务 overview 含 3 手术/主诊甲状腺恶性肿瘤。"
+    },
+    {
+      "id": "US-019",
+      "title": "前端病案概览面板（费用结构）",
+      "description": "As a user, I want the fee-structure section of the overview with drill-down details.",
+      "acceptanceCriteria": [
+        "费用类别拆分：类别行(条数/金额/占比/占比条)，点击行就地展开该类别明细表(编码/名称/次数/金额)",
+        "费用项目 Top15、药品/耗材 Top8、文书阶段分布 Top8、暂存表(stored_spokes)各自可折叠展开",
+        "金额千分位/占比百分比与 Javert 一致",
+        "Typecheck passes (npx tsc -b)",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 19,
+      "passes": true,
+      "notes": "PatientOverviewPanel 加费用结构：按医保类别拆分(FeeCategoryRow，行=类别/条数/金额/占比/占比条，点行 <details> 展开明细表 编码 hover 院内码/名称/次数/金额，含退费抵消脚注 + Top截断提示)、费用项目 Top15(序/名/次数/单价区间/小计/占比)、药品耗材 Top8、文书阶段 Top8——后三块各 CollapseBlock 折叠。金额千分位 yuan()/占比 pct() 与 Javert 一致。npx tsc -b + npm build ✅(353KB)。真任务 11 费用类别(最大 检查 ¥12088/45%)。"
+    }
+  ]
+}

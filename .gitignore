@@ -1,0 +1,44 @@
+# ── Node / 前端 ──
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# ── Python / 后端 ──
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# ── 本地数据库 / 密钥（勿提交）──
+*.db
+*.sqlite
+*.sqlite3
+.env
+!.env.example
+
+# ── 引擎供数桥 overlay 物化产物（运行时生成，勿提交）──
+_engine_overlay/
+
+# ── 日志 ──
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ── 编辑器 / OS ──
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?

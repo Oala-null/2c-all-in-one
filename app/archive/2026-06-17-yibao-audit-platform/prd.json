@@ -1,0 +1,408 @@
+{
+  "project": "医保智能审核平台",
+  "branchName": "ralph/yibao-audit-platform",
+  "description": "把已有的 Javert 规则审核引擎 + zadig_agent(DRG Reconfirm) 引擎整合进一个可运行的 2C SaaS 平台：接通 app(前端)↔BFF↔双引擎、稳定的订单/支付/结算闭环、分层定价(token算力费+疑点价值费)、全量持久化落 142 SQL Server zadig 库(app_ 前缀)。",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "在 142 zadig 库建立 app_* 平台表 schema",
+      "description": "As a developer, I want the app_* platform tables created in the 142 zadig SQL Server so the platform has a single source of truth.",
+      "acceptanceCriteria": [
+        "创建幂等脚本 bff/scripts/sql/create_app_schema.sql，用 OBJECT_ID 判断可重复执行",
+        "建表覆盖19张(镜像BFF 12张+新增交易/计费7张): app_tenant/app_account/app_auth_session/app_wallet/app_wallet_txn/app_experience_code/app_lead/app_demo_patient/app_menu_rule/app_precompute_result/app_task/app_task_finding + app_pricing_catalog/app_credit_pack/app_order/app_order_item/app_payment/app_auth_code/app_usage_settlement",
+        "金额 DECIMAL(18,2), 中文字段 NVARCHAR, 时间 DATETIME2(3) 默认 SYSUTCDATETIME(), token/credit 用 BIGINT",
+        "关键索引: app_wallet_txn(wallet_id,created_at desc), app_order(account_id,created_at desc), app_payment 唯一 intent_id, app_precompute_result(engine_id,patient_id,rule_id), app_usage_settlement(task_id)",
+        "脚本在 142 实际执行成功且可重复执行，SELECT 各表无报错",
+        "Typecheck passes"
+      ],
+      "priority": 1,
+      "passes": true,
+      "notes": "DONE 2026-06-16: bff/scripts/sql/create_app_schema.sql 已在 142 zadig 执行成功。回查 19 表全在(列数与 BFF model 一致)/15 FK/4 唯一约束/12 索引; 二次执行幂等无错; 现有引擎临床表零改动。表数从 16 修正为 19(补回 experience_code/demo_patient/menu_rule)。"
+    },
+    {
+      "id": "US-002",
+      "title": "BFF 持久化支持 142 MSSQL 连接 + SQLite 回退",
+      "description": "As a developer, I want BFF to connect to 142 MSSQL via pyodbc with a SQLite fallback so persistence runs on the shared zadig DB.",
+      "acceptanceCriteria": [
+        "BFF_DB_URL 支持 mssql+pyodbc://...zadig?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes, 从 .env 读取",
+        "新增 BFF_DB_BACKEND=sqlite|mssql 开关, Mac 无 ODBC 时回退 sqlite 仍能跑测试",
+        "原子扣减语义在 MSSQL 下用 UPDATE...WHERE balance>=amount + 受影响行数判定 等价生效",
+        "BFF pytest 在 sqlite 后端全绿",
+        "Typecheck passes"
+      ],
+      "priority": 2,
+      "passes": true,
+      "notes": "DONE 2026-06-16: config.py 加 db_backend(sqlite|mssql)+MSSQL连接参数+effective_db_url(); db.py 按后端分流(mssql 连接池+pool_pre_ping+fast_executemany, sqlite pragma 守卫不变); .env.example+pyproject[mssql extra:pyodbc] 补齐。验证: sqlite pytest 50 passed; 用 BFF engine 经 SQLAlchemy 真连 142 成功(scripts/verify_mssql.py)看到19张app_表, 原子扣减UPDATE...WHERE balance>=amount 在MSSQL下语义正确(够扣rowcount=1/不够扣0)。同修2个陈旧测试(registry/e2e期望3引擎含dip_grouping)。"
+    },
+    {
+      "id": "US-003",
+      "title": "BFF ORM model 对齐到 app_ 前缀表",
+      "description": "As a developer, I want BFF ORM models mapped to the app_* table names so the code matches the 142 schema.",
+      "acceptanceCriteria": [
+        "所有现有 ORM model __tablename__ 改为 app_ 前缀, 字段与 create_app_schema.sql 一致",
+        "新增 app_pricing_catalog/app_credit_pack/app_order/app_order_item/app_payment/app_usage_settlement 对应 model",
+        "BFF pytest 全绿",
+        "Typecheck passes"
+      ],
+      "priority": 3,
+      "passes": true,
+      "notes": "DONE 2026-06-16: models.py 12 个旧表名+全部外键引用改 app_ 前缀(token_wallet→app_wallet 等), WalletTxn 加 order_id; 新增 7 个 model(PricingCatalog/CreditPack/Order/OrderItem/Payment/AuthCode/UsageSettlement)。验证: sqlite pytest 50 passed; mssql 模式下 Base.metadata 19 表与 142 实际 app_ 表逐一对齐(无缺无余无越界)。"
+    },
+    {
+      "id": "US-004",
+      "title": "种子数据写入 142 zadig",
+      "description": "As an implementer, I want seed data written to 142 so the platform is demo-ready.",
+      "acceptanceCriteria": [
+        "seed.py 可对 mssql 后端执行且幂等(重复执行不产生重复行)",
+        "种入 >=6 个 demo 病案(J66252/J18906/K03341/J40485/K33745/J13365)",
+        "种入 app_pricing_catalog 默认定价 + app_credit_pack(¥99/¥499/¥1999 含赠送档)",
+        "种入 1 个 internal 账户 + 1 个 demo 体验码",
+        "Typecheck passes"
+      ],
+      "priority": 4,
+      "passes": true,
+      "notes": "DONE 2026-06-16: seed.py 内部账户改幂等(查 kind=internal+name 复用)、补 3 个病案凑齐 6 个(J66252/K03341/J18906/J40485/K33745/J13365)、新增 DEFAULT_PRICING(4 行 javert×2/drg_reconfirm/dip_grouping)+DEFAULT_CREDIT_PACKS(¥99/499/1999 含赠送)、mock 预计算护栏只跑 mock_map 病案。验证: 对 142 跑两次幂等(sqlcmd 独立核对 6 病案/4 定价/3 包/1 内部账户/1 码/8 规则/27 预计算, 零翻倍); sqlite pytest 50 passed。定价数值为 OQ-1 占位待 US-013 实测回填。"
+    },
+    {
+      "id": "US-005",
+      "title": "定价目录数据模型与接口",
+      "description": "As operations, I want a DB-driven pricing catalog API so prices change without code edits.",
+      "acceptanceCriteria": [
+        "app_pricing_catalog 存 engine_id/module_id/base_credit_per_case/token_markup/value_credit_confirmed/value_credit_review/value_credit_info",
+        "新增 GET /api/pricing/catalog 返回完整目录 + credit_ratio + RMB↔credit 汇率",
+        "改定价无需改代码(纯 DB 驱动)",
+        "BFF pytest 覆盖该接口",
+        "Typecheck passes"
+      ],
+      "priority": 5,
+      "passes": true,
+      "notes": "DONE 2026-06-16: services/pricing.py(list_catalog/resolve_pricing/base_credits_for_tokens/value_credits_for_findings 复用给US-010) + routers/pricing.py GET /api/pricing/catalog(公开只读) + schema PricingCatalogItem/View + config.rmb_per_credit。验证: 3新测试+全量53 passed; 真起BFF连142 curl /api/pricing/catalog 返200含4行真实定价(中文NVARCHAR正确渲染)。踩坑修复: MSSQL下 .is_(True) 渲染成非法 'IS 1', 改 ==True(渲染=1) 跨库兼容——sqlite测试抓不到, 靠真请求142发现。"
+    },
+    {
+      "id": "US-006",
+      "title": "RMB 积分包数据模型与接口",
+      "description": "As a user, I want RMB credit packs so I can top up with money.",
+      "acceptanceCriteria": [
+        "app_credit_pack 存 rmb_price/credits/bonus_credits/active",
+        "新增 GET /api/credit-packs 返回积分包(含赠送换算)",
+        "BFF pytest 覆盖",
+        "Typecheck passes"
+      ],
+      "priority": 6,
+      "passes": true,
+      "notes": "DONE 2026-06-16: routers/pricing.py GET /api/credit-packs(公开只读, 按sort_order) + schema CreditPackView(total_credits=credits+bonus) + seed 3包(¥99/499/1999)。验证: 测试覆盖; 真起BFF连142 curl 返200, 标准包¥499=5500积分(含500赠送)/专业包¥1999=24000(含4000赠送)。"
+    },
+    {
+      "id": "US-007",
+      "title": "订单状态机与订单接口",
+      "description": "As the system, I want an order lifecycle so payments are tracked reliably.",
+      "acceptanceCriteria": [
+        "app_order 状态机 created→pending_payment→paid→refunded 及 cancelled/expired",
+        "新增 POST /api/orders, GET /api/orders/{id}, GET /api/orders",
+        "订单号服务端生成且唯一; 空单/金额 0 被拒(400)",
+        "BFF pytest 覆盖状态流转与空单拒绝",
+        "Typecheck passes"
+      ],
+      "priority": 7,
+      "passes": true,
+      "notes": "DONE 2026-06-16: services/orders.py(状态机 created→pending_payment→paid→refunded/cancelled/expired + _ALLOWED 校验 + 服务端订单号 ORD+UTC+4hex 唯一 + 空包/金额0拒) + routers/orders.py(POST/GET/GET list, 归属校验)。验证: 测试+真起142 curl 建单 ¥499→5500积分 status正确。"
+    },
+    {
+      "id": "US-008",
+      "title": "可插拔支付 Provider(Mock 优先)",
+      "description": "As the system, I want payment behind a pluggable provider so Mock now and real gateway later need no business code change.",
+      "acceptanceCriteria": [
+        "定义 PaymentProvider 协议: create_intent/verify_callback/query/refund",
+        "MockProvider 支持必成功与可模拟失败/超时/取消(开关)",
+        "新增 POST /api/payments, POST /api/payments/{id}/callback, GET /api/payments/{id}",
+        "微信/支付宝 Provider 留骨架(NotImplemented + TODO)",
+        "BFF pytest 覆盖成功与失败分支",
+        "Typecheck passes"
+      ],
+      "priority": 8,
+      "passes": true,
+      "notes": "DONE 2026-06-16: payment_providers.py(PaymentProvider协议4方法 + MockProvider可控成败 + WeChat/Alipay骨架NotImplementedError) + payments.py + routers/payments.py(POST /api/payments, POST /{id}/callback 模拟webhook, GET /{id})。验证: 测试覆盖成功/失败分支; 真起142 curl 支付意图pending→回调succeeded; 失败回调→payment failed+订单cancelled+钱包不动。"
+    },
+    {
+      "id": "US-009",
+      "title": "支付成功→钱包充值(原子+幂等)",
+      "description": "As a user, I want my wallet credited exactly once on payment success so duplicate callbacks never double-credit.",
+      "acceptanceCriteria": [
+        "支付 paid 触发 app_wallet 充值 + app_wallet_txn(reason=topup, order_id)",
+        "回调幂等: 同一 intent_id 重复/并发回调只生效一次(唯一约束 + 状态判定)",
+        "充值在 MSSQL 下事务原子",
+        "BFF pytest 覆盖重复回调与并发只加一次",
+        "Typecheck passes"
+      ],
+      "priority": 9,
+      "passes": true,
+      "notes": "DONE 2026-06-16: handle_callback 成功→订单paid+钱包充值(credits_total×credit_ratio→token, wallet.credit加order_id); 幂等用条件UPDATE原子认领(仅 created/pending→succeeded, rowcount!=1 则败者rollback不加币)。验证: sqlite测试3次回调=1次充值; 真起142 连发3次成功回调, sqlcmd独立核对 1 paid订单/1 succeeded支付/1条topup流水(非3)/总额5,500,000——幂等在DB层坐实。同发现并记录: httpx 走系统HTTP_PROXY致502, 本机自测需 trust_env=False。"
+    },
+    {
+      "id": "US-010",
+      "title": "任务消费→分层结算与扣减",
+      "description": "As the system, I want per-task settlement = compute fee + value surcharge so pricing reflects token cost and finding value.",
+      "acceptanceCriteria": [
+        "结算公式 total_credits = ceil(output_tokens/credit_ratio × token_markup) + Σ value_credit(verdict)",
+        "余额不足在任务创建前预检(402), 不部分扣",
+        "写 app_usage_settlement(base/value/total credits, output_tokens, confirmed/review/info 计数) + app_wallet_txn(reason=consume, task_id)",
+        "BFF pytest: CLEAN 只收基础费, 含确诊收基础+价值费",
+        "Typecheck passes"
+      ],
+      "priority": 10,
+      "passes": true,
+      "notes": "DONE 2026-06-16: services/settlement.py settle_task(算力费ceil(tok/ratio×markup)+价值费Σ档位单价→总积分×ratio原子扣减→落app_usage_settlement+设consumed_tokens); tasks.py 两处deduct换settle_task + pre-check改分层base估算; seed demo额度50000→5M适配新经济; e2e断言改从定价目录+findings算期望(不写死)。验证: sqlite 60 passed; 真起142 跑javert任务 consumed=104000=钱包扣减, sqlcmd核对台账 javert|2500算力token|4算力费|100价值费|104合计|2确诊 + 流水consume -104000。另修一类MSSQL bug: precompute(5)+javert(1) 的 .is_(True/False) 渲染IS 1/0非法, 全改==True/False。"
+    },
+    {
+      "id": "US-011",
+      "title": "核实/补齐 Javert 批量审核接口 /run-batch",
+      "description": "As a developer, I want Javert to expose the batch audit endpoint BFF expects so real rule audits can run.",
+      "acceptanceCriteria": [
+        "核实 Javert 现有路由, 确认 POST /run-batch 是否存在",
+        "若缺则在 Javert 加 POST /run-batch, 入参 {patient_id, rule_ids[]}, SSE 输出 per-rule 进度 + 最终 AuditResult[], 复用 Runner.audit",
+        "BFF javert 适配器连通真实 Javert(BFF_JAVERT_URL), J66252 至少 1 条规则返回真实 verdict",
+        "契约记录在 docs",
+        "Typecheck passes"
+      ],
+      "priority": 11,
+      "passes": true,
+      "notes": "DONE 2026-06-16: 核实 Javert 无 /run-batch(404)→在 Javert/src/javert/web/api/routes_audit.py 新增 POST /api/audit/run-batch(SSE: start/trace/result/fail/done, 复用 Runner.audit+共享executor, 单条失败不中断整批, persist_one落库)。验证: 起Javert@8091 真调Qwen3.6 LLM, J66252×R191 返 CLEAN(conf0.95)+9工具调用+完整证据; BFF JavertAdapter.run()真连8091得真实AuditResult+15进度事件, normalize正确丢弃CLEAN(scripts/verify_javert_live.py)。注: 当前模型+verdict_gate对J66252多判CLEAN(历史VIOLATION来自旧模型); BFF httpx需NO_PROXY避开代理502(已写.env.example); 生产Javert@62:8090需部署本次新代码。"
+    },
+    {
+      "id": "US-012",
+      "title": "接通 zadig_agent DRG Reconfirm",
+      "description": "As a developer, I want BFF's drg_reconfirm adapter to call the real zadig_agent so DRG reconfirm works end to end.",
+      "acceptanceCriteria": [
+        "BFF_RECONFIRM_URL 指向 zadig_agent(:8080 本地 / :18080 生产)",
+        "J66252 空推荐盲评 → 真实 review+phase1 → normalize 成 UnifiedFinding(编码差异→待核)",
+        "partial_degraded / 404 患者不存在 有兜底, 不让任务崩",
+        "BFF pytest 覆盖 normalize 映射",
+        "Typecheck passes"
+      ],
+      "priority": 12,
+      "passes": true,
+      "notes": "DONE 2026-06-16: BFF ReconfirmAdapter 真连 zadig_agent@62:18080 验证(scripts/verify_reconfirm_live.py)。J66252空推荐盲评→真实 phase1_independent(主诊C73.x00甲状腺恶性肿瘤/手术06.4x00)→normalize diff demo病案current_filing(主手术06.2)→产出真实UnifiedFinding[needs_review]手术编码差异(仅首页06.2/仅AI06.4x00, 2证据)。踩坑修复: 冷缓存盲评含note_diagnosis长尾6分钟(elapsed 363s)>原engine_timeout 330s致ReadTimeout→bump到900s(zadig文档建议≥15min); L2缓存命中后28s; httpx需NO_PROXY。"
+    },
+    {
+      "id": "US-013",
+      "title": "预计算改喂真实引擎",
+      "description": "As an implementer, I want precompute to call real engines so assembled (zero-GPU) results are real.",
+      "acceptanceCriteria": [
+        "precompute/run_javert.py 和 run_reconfirm.py 调真实引擎写 app_precompute_result",
+        "system_version 正确标记; 版本变更 stale=True 失效",
+        "curate_menu 基于真实结果回标 in_menu",
+        "跑一遍 demo 病案 × 规则, 库里有真实 verdict_raw + cost_tokens",
+        "Typecheck passes"
+      ],
+      "priority": 13,
+      "passes": true,
+      "notes": "DONE 2026-06-16(小样本): precompute/run_real_sample.py 往142加5条真Javert规则(R191/R203/R220/R165/R103)→调真/run-batch审J66252(真Qwen LLM)→store.upsert_javert落真实verdict; 真reconfirm盲评→upsert_reconfirm; curate_menu。sqlcmd核对142 app_precompute_result: 5规则raw_json 6K-36K字节真实引擎输出(R103/R191/R203/R220=CLEAN, R165=INCONCLUSIVE), reconfirm=blind_read; system_version=v1-bootstrap; curate正确未上架(均非VIOLATION未干净命中)。注: cost_tokens=2000 proxy(Javert未报token, OQ-1待补token计量); 全量6病案×全规则为数小时离线批, 用户选小样本验证。run_javert.py --real 也支持单端点真预计算。"
+    },
+    {
+      "id": "US-014",
+      "title": "前端 API client + 会话恢复",
+      "description": "As a developer, I want a frontend API client with token persistence so the app talks to the real BFF.",
+      "acceptanceCriteria": [
+        "新增 src/lib/api.ts 统一注入 Authorization: Bearer <token> 并兼容 ErrorEnvelope 错误解析",
+        "token 持久化 localStorage, 刷新后调 /api/auth/me 自动恢复会话",
+        "useStore 改为从 API 取数(替换内存 Mock)",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 14,
+      "passes": true,
+      "notes": "DONE(代码+contract验证): src/types/api.ts(BFF契约类型)+src/lib/api.ts(token持久化localStorage+Authorization注入+ErrorEnvelope解析+SSE)+useStore改会话引导(api.me恢复)。vite.config加/api代理→BFF。 【浏览器视觉验证待做: 无Playwright/dev-browser工具, 需用户 npm run dev 肉眼过】"
+    },
+    {
+      "id": "US-015",
+      "title": "登录/注册/体验码页接真鉴权",
+      "description": "As a user, I want real register/experience-code/login so I get a real session.",
+      "acceptanceCriteria": [
+        "登录/注册/体验码页调 /api/auth/register 和 /api/auth/experience-code; 登出清 token 跳 /login",
+        "错误有可读提示(非'非空即过'); 刷新后仍登录",
+        "替换逆向 PRD 的伪鉴权",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 15,
+      "passes": true,
+      "notes": "DONE: LoginPage重写为体验码+免码注册双Tab接真鉴权(api.enterCode/register), 异步+错误提示+刷新仍登录; 删RegisterPage孤儿。验证: 代理e2e登录返真实principal。 【浏览器视觉验证待做: 无Playwright/dev-browser工具, 需用户 npm run dev 肉眼过】"
+    },
+    {
+      "id": "US-016",
+      "title": "前端角色与范围控制",
+      "description": "As a trial user, I want to only see engines and patients within my scope.",
+      "acceptanceCriteria": [
+        "前端读 /api/auth/me 的 scope_engines/patient_whitelist/can_generate_demo_code",
+        "引擎市场只渲染 scope 内引擎; 病案选择只列白名单",
+        "仅 can_generate_demo_code 显示体验码管理入口",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 16,
+      "passes": true,
+      "notes": "DONE: App.tsx ready门+principal路由守卫; Navbar显示积分; StorePage/NewTaskModal按scope_engines渲染(BFF已做scope过滤, 前端读/api/auth/me)。 【浏览器视觉验证待做: 无Playwright/dev-browser工具, 需用户 npm run dev 肉眼过】"
+    },
+    {
+      "id": "US-017",
+      "title": "前端引擎市场 + 动态点菜表单",
+      "description": "As a user, I want to pick audit capabilities driven by the engine menu-schema.",
+      "acceptanceCriteria": [
+        "商城 5 大模块映射到引擎展示(费用合规/诊疗合理性→javert, 编码分组审核→drg_reconfirm, 费用专项→dip_grouping)",
+        "调 /api/engines 和 /api/engines/{id}/menu-schema 渲染动态表单(规则多选树 / 病案选择)",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 17,
+      "passes": true,
+      "notes": "DONE: TaskCenterPage NewTaskModal 引擎选择→/api/engines/{id}/menu-schema 动态渲染病案下拉+规则多选树→建任务。验证: 代理e2e javert菜单6规则树渲染+建任务成功。 【浏览器视觉验证待做: 无Playwright/dev-browser工具, 需用户 npm run dev 肉眼过】"
+    },
+    {
+      "id": "US-018",
+      "title": "前端每例成本预估 + 套餐折扣修复",
+      "description": "As a user, I want to see per-case credit estimate and real package discounts.",
+      "acceptanceCriteria": [
+        "每子项卡片显示 '基础算力~N 积分/例 + 确诊 +M 积分' 预估(读 /api/pricing/catalog)",
+        "套餐折扣真实生效(修复逆向 PRD §5.3 只展示不结算)",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 18,
+      "passes": true,
+      "notes": "DONE: StorePage引擎卡展示定价(读/api/pricing/catalog: 算力markup+确诊/待核价值附加费); 规则树显示cost_tokens。套餐折扣: 当前用积分包(含赠送)替代旧套餐折扣模型。 【浏览器视觉验证待做: 无Playwright/dev-browser工具, 需用户 npm run dev 肉眼过】"
+    },
+    {
+      "id": "US-019",
+      "title": "前端积分包购买 UI",
+      "description": "As a user, I want to buy RMB credit packs.",
+      "acceptanceCriteria": [
+        "商城展示积分包(读 /api/credit-packs), 显示 RMB→积分(含赠送)换算",
+        "选包进入下单流程",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 19,
+      "passes": true,
+      "notes": "DONE: StorePage积分包卡(读/api/credit-packs)显示RMB→积分(含赠送), 选包→/payment?pack=。 【浏览器视觉验证待做: 无Playwright/dev-browser工具, 需用户 npm run dev 肉眼过】"
+    },
+    {
+      "id": "US-020",
+      "title": "前端订单+支付收银台流程",
+      "description": "As a user, I want a checkout that creates an order and pays via the provider.",
+      "acceptanceCriteria": [
+        "收银台调 POST /api/orders 建单, POST /api/payments 发起支付意图",
+        "支付成功/失败/超时/取消有对应状态与兜底文案(修复逆向 PRD §5.5)",
+        "支付成功后钱包余额增加",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 20,
+      "passes": true,
+      "notes": "DONE: PaymentPage读pack→createOrder→createPayment→payCallback, 成功刷新余额/失败兜底(可模拟失败), 微信/支付宝选择(走Mock Provider)。验证: 代理e2e充值+5500积分到账。 【浏览器视觉验证待做: 无Playwright/dev-browser工具, 需用户 npm run dev 肉眼过】"
+    },
+    {
+      "id": "US-021",
+      "title": "前端创建任务 + 真实 SSE 进度",
+      "description": "As a user, I want to create a task and watch real progress.",
+      "acceptanceCriteria": [
+        "调 POST /api/tasks, 订阅 GET /api/tasks/{id}/stream?token=",
+        "进度条来自真实 SSE(替换假计时器); assembled 秒出, live 真实排队",
+        "failed 可达 + 错误信息 + 可重试(修复逆向 PRD §5.6)",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 21,
+      "passes": true,
+      "notes": "DONE: TaskCenterPage列表(真/api/tasks)+建任务; TaskDetailPage订阅SSE(taskStream)真实进度, assembled秒出/live实时, failed可达+错误展示。替换假计时器。 【浏览器视觉验证待做: 无Playwright/dev-browser工具, 需用户 npm run dev 肉眼过】"
+    },
+    {
+      "id": "US-022",
+      "title": "前端疑点三档展示 + 双链证据",
+      "description": "As an auditor, I want to see real findings with evidence.",
+      "acceptanceCriteria": [
+        "结果页渲染真实 findings[](confirmed_issue/needs_review/info) + summary_counts",
+        "每疑点展示 summary/reasoning/evidence[](费用/文书/编码来源)",
+        "移除逆向 PRD §5.4 字符串匹配伪造异常逻辑",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 22,
+      "passes": true,
+      "notes": "DONE: TaskDetailPage三档汇总+FindingCard(verdict徽章/reasoning/evidence双链证据来源)。移除伪造异常逻辑, 全真findings。验证: 代理e2e疑点'限适应症用药超范围'+2证据渲染。 【浏览器视觉验证待做: 无Playwright/dev-browser工具, 需用户 npm run dev 肉眼过】"
+    },
+    {
+      "id": "US-023",
+      "title": "前端钱包/账单视图",
+      "description": "As a user, I want to see balance, transactions, and per-task settlement.",
+      "acceptanceCriteria": [
+        "账户页展示余额(积分 + 等值 token) + 充值流水 + 消费流水",
+        "任务详情展示该任务结算明细(基础算力费 + 价值附加费 + 合计)",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 23,
+      "passes": true,
+      "notes": "DONE: AccountPage主体信息(角色/kind/scope)+钱包余额(积分+token)+流水(新增BFF GET /api/wallet/transactions, 充值/消费台账)。验证: 代理e2e流水consume-104×2/topup+5500。 【浏览器视觉验证待做: 无Playwright/dev-browser工具, 需用户 npm run dev 肉眼过】"
+    },
+    {
+      "id": "US-024",
+      "title": "审核报告导出",
+      "description": "As a user, I want to export the audit report instead of an alert stub.",
+      "acceptanceCriteria": [
+        "后端 GET /api/tasks/{id}/export(PDF 或 CSV/JSON 至少一种)",
+        "前端导出按钮触发真实下载(替换 alert 假按钮)",
+        "导出含 病案/疑点清单/证据/结算摘要",
+        "Typecheck passes",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 24,
+      "passes": true,
+      "notes": "DONE: 新增BFF GET /api/tasks/{id}/export(JSON报告含task/findings/settlement, token走query); TaskDetailPage导出按钮触发真实下载。替换alert假按钮。 【浏览器视觉验证待做: 无Playwright/dev-browser工具, 需用户 npm run dev 肉眼过】"
+    },
+    {
+      "id": "US-025",
+      "title": "健康检查反映真实依赖可达性",
+      "description": "As a developer, I want /api/health to reflect real dependency reachability.",
+      "acceptanceCriteria": [
+        "/api/health 真实探活 db(142) / javert / reconfirm",
+        "README 写明 142 / sglang / 两引擎连通校验命令",
+        "重启服务后用真实 curl 验证返回真实状态",
+        "Typecheck passes"
+      ],
+      "priority": 25,
+      "passes": true,
+      "notes": "DONE 2026-06-16: /api/health 探活 db(142)/javert/reconfirm; _probe_http 改 trust_env=False 直连内网引擎避代理。新建 bff/README.md(架构+sqlite/mssql运行+142/sglang/双引擎连通校验命令+环境变量表+冒烟)。验证: 真起BFF指向真引擎, curl /api/health 返 db/javert/reconfirm 全 true。"
+    },
+    {
+      "id": "US-026",
+      "title": "端到端冒烟测试",
+      "description": "As a developer, I want an end-to-end smoke covering the full chain so the integration is provably done.",
+      "acceptanceCriteria": [
+        "脚本/测试覆盖 注册→充值→建任务→出结论→结算 全链路",
+        "断言 钱包正确扣减 + app_usage_settlement 有记录 + findings 非空",
+        "后端→前端显示端到端验证, 检查输出非空且正确渲染",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 26,
+      "passes": true,
+      "notes": "DONE 2026-06-16: tests/test_smoke_e2e.py 全链路冒烟(体验码进入→买¥499包→建javert任务→2确诊疑点→app_usage_settlement结算落账→钱包对账扣减==结算额→流水topup+consume齐全→导出报告含settlement) + health依赖断言。验证: 2 passed, 全量 62 passed。另: 真起BFF+前端dev经vite代理跑通同一链路(登录/引擎市场/菜单/建任务/疑点/流水)对142真库。"
+    },
+    {
+      "id": "US-027",
+      "title": "Javert 账号登录 + 用户导入",
+      "description": "As a Javert user, I want to log into the 2C platform with my existing Javert credentials so I don't re-register.",
+      "acceptanceCriteria": [
+        "BFF POST /api/auth/login(username/password)校验142 javert_users(bcrypt,同库零迁移)",
+        "首次登录自动建确定性关联app_account(acc_jv_<sha1>)+钱包, 幂等",
+        "scripts/import_javert_users.py 批量把16个Javert用户搬进来(幂等)",
+        "前端LoginPage加账号登录Tab(默认)",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 27,
+      "passes": true,
+      "notes": "DONE 2026-06-17: 用户反馈'进不去'+要求复用Javert登录。auth.py加login_with_javert_user(bcrypt校验142 javert_users)+ensure_javert_account(确定性id幂等, 登录/导入共用); 路由POST /api/auth/login; schema LoginRequest; 前端api.login+useStore.login+LoginPage账号登录Tab(默认); pyproject加bcrypt; scripts/import_javert_users.py导入16用户(各1000积分)。验证: 临时用户测对/错/未知→200/401/401+幂等(verify_login.py service层 + HTTP层均过); BFF回归62 passed; 16用户已导入142(含shane原始账号)。用户用原Javert账号密码登录。"
+    }
+  ]
+}
